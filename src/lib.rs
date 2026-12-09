@@ -1,6 +1,7 @@
 //! Python bindings (PyO3) of the sparse direct solver, see `felupe_faer._core.Solver`.
 
 pub mod ordering;
+pub mod pattern;
 pub mod solver;
 
 use numpy::{IntoPyArray, PyArray1, PyReadonlyArray1};
@@ -143,6 +144,50 @@ impl PySolver {
     }
 }
 
+/// The positions of the entries of a pattern ``(indptr, indices)`` in the analyzed
+/// pattern ``(sup_indptr, sup_indices)`` (CSC, sorted row indices), or None if it is
+/// not a subset of it.
+#[pyfunction]
+fn pattern_positions<'py>(
+    py: Python<'py>,
+    indptr: PyReadonlyArray1<'py, i64>,
+    indices: PyReadonlyArray1<'py, i64>,
+    sup_indptr: PyReadonlyArray1<'py, i64>,
+    sup_indices: PyReadonlyArray1<'py, i64>,
+) -> PyResult<Option<Bound<'py, PyArray1<i64>>>> {
+    let (indptr, indices) = (indptr.as_slice()?, indices.as_slice()?);
+    let (sup_indptr, sup_indices) = (sup_indptr.as_slice()?, sup_indices.as_slice()?);
+    pattern::check(indptr, indices.len()).map_err(PyValueError::new_err)?;
+    pattern::check(sup_indptr, sup_indices.len()).map_err(PyValueError::new_err)?;
+    let found = py.detach(|| pattern::positions(indptr, indices, sup_indptr, sup_indices));
+    Ok(found.map(|p| p.into_pyarray(py)))
+}
+
+/// A pattern ``(indptr, indices)`` as NumPy arrays.
+type PyPattern<'py> = (Bound<'py, PyArray1<i64>>, Bound<'py, PyArray1<i64>>);
+
+/// The union ``(indptr, indices)`` of two patterns (CSC, sorted row indices).
+#[pyfunction]
+fn pattern_union<'py>(
+    py: Python<'py>,
+    a_indptr: PyReadonlyArray1<'py, i64>,
+    a_indices: PyReadonlyArray1<'py, i64>,
+    b_indptr: PyReadonlyArray1<'py, i64>,
+    b_indices: PyReadonlyArray1<'py, i64>,
+) -> PyResult<PyPattern<'py>> {
+    let (a_indptr, a_indices) = (a_indptr.as_slice()?, a_indices.as_slice()?);
+    let (b_indptr, b_indices) = (b_indptr.as_slice()?, b_indices.as_slice()?);
+    pattern::check(a_indptr, a_indices.len()).map_err(PyValueError::new_err)?;
+    pattern::check(b_indptr, b_indices.len()).map_err(PyValueError::new_err)?;
+    if a_indptr.len() != b_indptr.len() {
+        return Err(PyValueError::new_err(
+            "the patterns have different numbers of columns",
+        ));
+    }
+    let (indptr, indices) = py.detach(|| pattern::union(a_indptr, a_indices, b_indptr, b_indices));
+    Ok((indptr.into_pyarray(py), indices.into_pyarray(py)))
+}
+
 #[cfg(target_family = "wasm")]
 fn simd128() -> bool {
     cfg!(target_feature = "simd128") && gemm_common::get_wasm_simd128()
@@ -156,6 +201,8 @@ fn simd128() -> bool {
 #[pymodule]
 fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PySolver>()?;
+    m.add_function(wrap_pyfunction!(pattern_positions, m)?)?;
+    m.add_function(wrap_pyfunction!(pattern_union, m)?)?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     // true if the extension was compiled for WebAssembly with SIMD (simd128) and the
     // dense kernels of gemm use it

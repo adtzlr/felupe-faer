@@ -63,9 +63,24 @@ job.evaluate(solver=ff.FaerSolver())  # or solver=ff.spsolve
 | `threads` | `1` | The threads of the factorization (`None`: all). Always single-threaded in Pyodide. |
 | `singular` | `"nan"` | A singular matrix (see below) returns NaN-values with a `MatrixRankWarning`, like `scipy.sparse.linalg.spsolve`. `"warn"`: the solution of the perturbed matrix with the warning, `"raise"`: a `numpy.linalg.LinAlgError`. |
 
-The ordering and the symbolic factorization are kept as long as the sparsity pattern
-of the matrix does not change, i.e. over all Newton-Raphson iterations and substeps.
-For new values, only the numeric factorization runs again. `spsolve()` caches its
+The ordering and the symbolic factorization (the analysis) are kept as long as the
+sparsity pattern of the matrix does not change, i.e. over all Newton-Raphson iterations
+and substeps. For new values, only the numeric factorization runs again.
+
+With contact, the pattern changes in almost every Newton-Raphson iteration, because the
+couplings of the active contact points come and go. A pattern which is a subset of the
+analyzed one re-uses its analysis (its values are scattered into the analyzed pattern,
+zeros elsewhere). A pattern with new entries is analyzed together with the analyzed one
+(their union), so the analyzed pattern grows and covers the next iterations; only if
+the union has more than 1.5 times the entries of the matrix, its own pattern is
+analyzed. With FElupe's `ContactRigidPlane`, `MultiPointContact` and felupe-contact's
+`SolidBodyContact` (a block with a curved top, pressed by a rigid plane or by a second
+block, 3 552 to 7 806 degrees of freedom), 6 to 15 instead of 19 to 59 analyses remain
+(the new contact points of every load step), and the time of the solver drops by
+16-36 %. `solver.info["pattern"]` says what happened:
+`"same"`, `"subset"`, `"union"` or `"new"`.
+
+`spsolve()` caches its
 solvers at the module level for this, and is therefore not thread-safe. Use one
 `FaerSolver` per thread instead.
 
