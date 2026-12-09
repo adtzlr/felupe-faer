@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-09
+
 ### Added
 - A benchmark in Pyodide, in Node (wheel workflow) and in the browser (`benchmarks/browser.html`).
 
@@ -19,5 +21,6 @@ All notable changes to this project will be documented in this file.
 - The low-level class `felupe_faer._core.Solver` (PyO3) with the phases analysis, factorization and solve.
 - A Pyodide (WebAssembly) wheel, compiled with WebAssembly SIMD (`simd128`), and the flag `felupe_faer._core.simd128`.
 
-[Unreleased]: https://github.com/adtzlr/felupe-faer/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/adtzlr/felupe-faer/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/adtzlr/felupe-faer/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/adtzlr/felupe-faer/releases/tag/v0.1.0
