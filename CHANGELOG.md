@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- A benchmark in Pyodide, in Node (wheel workflow) and in the browser (`benchmarks/browser.html`).
+
+### Fixed
+- Enable the simd128 kernels of gemm (the dense kernels of faer) in WebAssembly, which are disabled by default. The numeric factorization in Pyodide is about 1.3 (f64) to 2 (f32) times faster. `felupe_faer._core.simd128` also checks them.
+
 ## [0.1.0] - 2026-12-09
 
 ### Added

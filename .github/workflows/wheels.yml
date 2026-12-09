@@ -102,6 +102,16 @@ jobs:
           .venv-pyodide/bin/python -c "import felupe_faer._core as c; assert c.simd128, 'built without simd128'"
           .venv-pyodide/bin/python -m pytest tests -v
           .venv-pyodide/bin/python -m pytest --doctest-modules --pyargs felupe_faer
+      - name: Benchmark in Pyodide (Node) and natively on the same runner
+        run: |
+          cases="--repeat 2 hex8:16 hex20:10 tet10:10"
+          .venv-pyodide/bin/python benchmarks/benchmark.py $cases | tee pyodide.md
+          python -m pip install . felupe
+          python benchmarks/benchmark.py $cases | tee native.md
+          {
+            echo "### Benchmark: Pyodide (Node)"; cat pyodide.md; echo
+            echo "### Benchmark: native (same runner)"; cat native.md
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Count the SIMD instructions in the extension
         run: |
           unzip -oq dist/*.whl -d /tmp/whl

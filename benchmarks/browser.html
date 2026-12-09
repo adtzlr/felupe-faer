@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>felupe-faer – benchmark in the browser</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 60rem; margin: 2rem auto; padding: 0 1rem; }
+  label { display: block; margin: 0.5rem 0; }
+  input[type=text] { width: 28rem; font-family: ui-monospace, monospace; }
+  pre { background: #f4f4f4; padding: 1rem; overflow-x: auto; min-height: 8rem; }
+</style>
+</head>
+<body>
+<h1>felupe-faer – benchmark in the browser</h1>
+<p>
+  Runs <code>benchmarks/benchmark.py</code> in Pyodide (in a web worker): FElupe's
+  <code>SuperLUSolver</code> against <code>felupe-faer</code>, times in seconds
+  (analysis and numeric factorization). Serve this folder, e.g. with
+  <code>python -m http.server -d benchmarks</code>, and open
+  <code>http://localhost:8000/browser.html</code>.
+</p>
+<label>Models <input id="cases" type="text" value="hex8:12 hex20:8 tet10:8"></label>
+<label>Repeat <input id="repeat" type="number" value="2" min="1" max="10"></label>
+<label>Wheel (empty: felupe-faer from PyPI, or the URL of a wheel)
+  <input id="wheel" type="text" value="" placeholder="felupe-faer"></label>
+<button id="run">Run</button>
+<pre id="out"></pre>
+<script type="module">
+const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v314.0.3/full/pyodide.mjs";
+
+const worker = `
+import { loadPyodide } from "${PYODIDE}";
+self.onmessage = async ({ data }) => {
+  try {
+    const pyodide = await loadPyodide({
+      stdout: (s) => postMessage({ line: s }),
+      stderr: (s) => postMessage({ line: s }),
+    });
+    await pyodide.loadPackage("micropip");
+    const micropip = pyodide.pyimport("micropip");
+    postMessage({ line: "installing " + data.wheel + " and felupe ..." });
+    await micropip.install([data.wheel, "felupe"]);
+    const code = await (await fetch(data.script)).text();
+    pyodide.FS.writeFile("/home/pyodide/benchmark.py", code);
+    pyodide.globals.set("argv", pyodide.toPy(data.argv));
+    await pyodide.runPythonAsync(
+      "import sys; sys.path.insert(0, '/home/pyodide'); import benchmark; benchmark.main(list(argv))"
+    );
+  } catch (e) {
+    postMessage({ line: String(e) });
+  }
+  postMessage({ done: true });
+};
+`;
+
+const out = document.getElementById("out");
+const button = document.getElementById("run");
+
+button.onclick = () => {
+  button.disabled = true;
+  out.textContent = navigator.userAgent + "\n\n";
+  const url = URL.createObjectURL(new Blob([worker], { type: "text/javascript" }));
+  const w = new Worker(url, { type: "module" });
+  w.onmessage = ({ data }) => {
+    if (data.line !== undefined) out.textContent += data.line + "\n";
+    if (data.done) { w.terminate(); button.disabled = false; }
+  };
+  const argv = ["--repeat", document.getElementById("repeat").value]
+    .concat(document.getElementById("cases").value.trim().split(/\s+/));
+  w.postMessage({
+    wheel: document.getElementById("wheel").value.trim() || "felupe-faer",
+    script: new URL("benchmark.py", location.href).href,
+    argv,
+  });
+};
+</script>
+</body>
+</html>

@@ -103,6 +103,29 @@ hex8 25³ model and 2.19 s for the tet10 13³ model on the same machine.
 
 Reproduce with `python benchmarks/benchmark.py hex8:18 hex20:13 tet10:13`.
 
+### In Pyodide
+
+The same script runs in Pyodide. In the browser, serve the folder `benchmarks` (e.g.
+`python -m http.server -d benchmarks`) and open `browser.html`: it installs
+felupe-faer (from PyPI or the URL of a wheel) and FElupe with micropip in a web worker
+and runs the models. In Node, run it in a Pyodide venv (`pyodide venv`). The wheel
+workflow runs it in Node and natively on the same runner and shows both tables in the
+summary of the job `pyodide`.
+
+Pyodide 314 in Node (GitHub runner, x86-64), times in seconds. For felupe-faer: total
+(analysis and numeric factorization) / numeric factorization alone, i.e. one
+Newton-Raphson iteration with a cached analysis.
+
+| model | n | SuperLU | SuperLU f32 | faer AMD | faer METIS | faer METIS f32 |
+|---|---|---|---|---|---|---|
+| hex8 16³ | 10 784 | 1.72 | 0.91 | 0.52 / 0.48 | 0.33 / 0.24 | 0.22 / 0.15 |
+| hex20 10³ | 9 458 | 2.95 | 1.55 | 0.71 / 0.64 | 0.41 / 0.31 | 0.27 / 0.19 |
+| tet10 10³ | 18 449 | 6.39 | 3.40 | 1.48 / 1.41 | 0.84 / 0.69 | 0.56 / 0.40 |
+
+On the same runner, WebAssembly is about 2.5–3 times slower than native code for the
+numeric factorization of faer (128-bit SIMD without fused multiply-add, compared to
+AVX2 with FMA), and about 2 times slower for SuperLU.
+
 ## Development
 
 ```bash
