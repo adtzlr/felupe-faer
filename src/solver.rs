@@ -153,6 +153,29 @@ fn buffer(req: StackReq) -> Result<MemBuffer, String> {
     MemBuffer::try_new(req).map_err(|_| "out of memory (workspace)".to_string())
 }
 
+/// The workspace of the numeric factorization and of the solve of LU for a parallelism.
+fn lu_requirements<T: Scalar>(symbolic: &SymbolicLu<usize>, par: Par) -> (StackReq, StackReq) {
+    (
+        symbolic.factorize_numeric_lu_scratch::<T>(par, Default::default()),
+        symbolic.solve_in_place_scratch::<T>(1, par),
+    )
+}
+
+/// The workspace of the numeric factorization and of the solve of a symmetric kind for
+/// a parallelism.
+fn cholesky_requirements<T: Scalar>(
+    kind: Kind,
+    symbolic: &SymbolicCholesky<usize>,
+    par: Par,
+) -> (StackReq, StackReq) {
+    let f = match kind {
+        Kind::Llt => symbolic.factorize_numeric_llt_scratch::<T>(par, Default::default()),
+        Kind::Ldlt => symbolic.factorize_numeric_ldlt_scratch::<T>(par, Default::default()),
+        _ => symbolic.factorize_numeric_intranode_lblt_scratch::<T>(par, Default::default()),
+    };
+    (f, symbolic.solve_in_place_scratch::<T>(1, par))
+}
+
 impl<T: Scalar> Factor<T> {
     fn analyze(
         kind: Kind,
@@ -165,8 +188,7 @@ impl<T: Scalar> Factor<T> {
             Kind::Lu => {
                 let symbolic = factorize_symbolic_lu(pattern, LuSymbolicParams::default())
                     .map_err(|e| format!("symbolic LU failed: {e:?}"))?;
-                let f = symbolic.factorize_numeric_lu_scratch::<T>(par, Default::default());
-                let s = symbolic.solve_in_place_scratch::<T>(1, par);
+                let (f, s) = lu_requirements::<T>(&symbolic, par);
                 (None, Some(symbolic), f, s)
             }
             _ => {
@@ -199,17 +221,7 @@ impl<T: Scalar> Factor<T> {
                     CholeskySymbolicParams::default(),
                 )
                 .map_err(|e| format!("symbolic Cholesky failed: {e:?}"))?;
-                let f = match kind {
-                    Kind::Llt => {
-                        symbolic.factorize_numeric_llt_scratch::<T>(par, Default::default())
-                    }
-                    Kind::Ldlt => {
-                        symbolic.factorize_numeric_ldlt_scratch::<T>(par, Default::default())
-                    }
-                    _ => symbolic
-                        .factorize_numeric_intranode_lblt_scratch::<T>(par, Default::default()),
-                };
-                let s = symbolic.solve_in_place_scratch::<T>(1, par);
+                let (f, s) = cholesky_requirements::<T>(kind, &symbolic, par);
                 (Some(symbolic), None, f, s)
             }
         };
@@ -325,6 +337,17 @@ impl<T: Scalar> Factor<T> {
         Ok(())
     }
 
+    /// The workspaces for another parallelism (the analysis stays).
+    fn set_parallelism(&mut self, par: Par) {
+        let (f, s) = match (&self.chol, &self.lu_symbolic) {
+            (Some(chol), _) => cholesky_requirements::<T>(self.kind, chol, par),
+            (None, Some(lu)) => lu_requirements::<T>(lu, par),
+            (None, None) => unreachable!("a factor has a symbolic factorization"),
+        };
+        self.factorize_req = f;
+        self.solve_req = s;
+    }
+
     /// Solve `A x = b` in place (`x` holds `b` on input), in the precision `T`.
     fn solve_in_place(&mut self, x: &mut [f64], par: Par) -> Result<(), String> {
         let n = x.len();
@@ -382,6 +405,7 @@ pub struct Solver {
     a_norm_inf: f64,
     inner: Inner,
     par: Par,
+    threads: usize,
     /// relative static pivot perturbation for LDLT, default sqrt(eps)
     pub perturbation: f64,
 }
@@ -426,6 +450,7 @@ impl Solver {
             a_norm_inf: 0.0,
             inner,
             par,
+            threads,
             perturbation: eps.sqrt(),
         })
     }
@@ -443,6 +468,23 @@ impl Solver {
     }
 
     /// number of stored values of the factor L (symmetric kinds, 0 for LU)
+    /// Set the threads of the numeric factorization and of the solve (1: sequential,
+    /// 0: all threads of the global rayon pool; always sequential in WebAssembly). The
+    /// analysis stays, only the workspaces are updated.
+    pub fn set_threads(&mut self, threads: usize) {
+        self.par = parallelism(threads);
+        self.threads = threads;
+        match &mut self.inner {
+            Inner::F64(f) => f.set_parallelism(self.par),
+            Inner::F32(f) => f.set_parallelism(self.par),
+        }
+    }
+
+    /// The threads of the numeric factorization and of the solve (0: all).
+    pub fn threads(&self) -> usize {
+        self.threads
+    }
+
     pub fn factor_nnz(&self) -> usize {
         match &self.inner {
             Inner::F64(f) => f.l_values.len(),

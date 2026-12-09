@@ -4,8 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+- The default of `threads` is `"auto"` (#11): one thread for a factor `L` with less than 40 million values (80 million in single precision), all threads for a larger one. faer runs the dense kernels of the supernodes on the threads, which pay off only for large models (`benchmarks/threads.py`, the workflow `benchmark`). It was `threads=1`.
+
 ### Added
 - The installation in Termux (Android) from the source distribution, in the README.
+- `_core.Solver.threads` changes the threads after the analysis. `solver.info["threads"]` has the threads of the last factorization (0: all).
 - Detect singular matrices of the `LDLᵀ` decomposition with static pivoting (#7): the solver counts the perturbed pivots, and with perturbed pivots, the iterative refinement continues until the relative residual `‖b − A x‖ / ‖b‖` is below the tolerance. If it stays above the square root of the tolerance, the matrix is singular, e.g. of a model without enough boundary conditions: `FaerSolver(singular="nan")` (default) returns NaN-values with a `MatrixRankWarning`, `"warn"` the solution of the perturbed matrix with the warning, `"raise"` raises a `numpy.linalg.LinAlgError`. `solver.info` has `perturbed_pivots`, `residual` and `singular`.
 - `_core.Solver.perturbed_pivots`, and `_core.Solver.solve()` returns the relative residual, too.
 - Before a matrix is considered as singular, a factorization in single precision is repeated in double precision, and `LU` confirms it (with `symmetric=None`): a nonsingular, ill-conditioned matrix is solved by `LU`, which is used for the pattern from now on (#10). The static pivoting of a saddle point problem (e.g. u-p-J) in single precision perturbs far more pivots, so a model in single precision was considered as singular.
