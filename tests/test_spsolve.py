@@ -263,6 +263,28 @@ def test_singular_spd_part():
     assert not solver.info["singular"]
 
 
+def test_ill_conditioned_is_confirmed_by_lu():
+    "A pivot below the static pivoting of a nonsingular matrix (condition 4e10)."
+    A = csr_matrix(np.array([[1.0, 1.0], [1.0, 1.0 + 1e-10]]))
+    b = np.array([1.0, 2.0])
+    x_ref = np.linalg.solve(A.toarray(), b)
+
+    # LU confirms or rejects a suspected singular matrix of the LDLT; it solves this
+    # one, and is used for the pattern from now on
+    solver = ff.FaerSolver()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        for _ in range(2):
+            x = solver(A, b)
+            np.testing.assert_allclose(x, x_ref, rtol=1e-6)
+            assert solver.info["kind"] == "lu" and not solver.info["singular"]
+
+    # without LU, the LDLT can't tell it from a singular matrix
+    solver = ff.FaerSolver(symmetric=True)
+    with pytest.warns(MatrixRankWarning, match="Matrix is singular"):
+        solver(A, b)
+
+
 def test_nonsingular_with_perturbed_pivots():
     "A zero pivot of a nonsingular matrix is perturbed and recovered by the refinement."
     A = csr_matrix(np.array([[0.0, 1.0], [1.0, 0.0]]))
