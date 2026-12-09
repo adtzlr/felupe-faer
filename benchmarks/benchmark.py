@@ -123,7 +123,7 @@ def main(argv=None):
             total, solver = best(lambda: faer(A, ordering, single, args.threads), args.repeat)
             numeric, _ = best(lambda: solver.factorize(A.data), args.repeat)
             times[column] = (total, numeric)
-            x, error, steps = solver.solve(b, 10, 1.5e-8)
+            _, error, _, _ = solver.solve(b, 10, 1.5e-8)
             assert error <= 1.5e-8, (column, error)
 
         x = ff.spsolve(A, b)

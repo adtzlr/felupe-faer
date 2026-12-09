@@ -14,8 +14,8 @@ use faer::linalg::cholesky::ldlt::factor::LdltRegularization;
 use faer::linalg::cholesky::llt::factor::LltRegularization;
 use faer::perm::PermRef;
 use faer::sparse::linalg::cholesky::{
-    factorize_symbolic_cholesky, CholeskySymbolicParams, IntranodeLbltRef, LdltRef, LltRef,
-    SymbolicCholesky, SymmetricOrdering,
+    factorize_symbolic_cholesky, supernodal::SupernodalLdltRef, CholeskySymbolicParams,
+    IntranodeLbltRef, LdltRef, LltRef, SymbolicCholesky, SymbolicCholeskyRaw, SymmetricOrdering,
 };
 use faer::sparse::linalg::lu::{
     factorize_symbolic_lu, LuRef, LuSymbolicParams, NumericLu, SymbolicLu,
@@ -114,6 +114,39 @@ struct Factor<T: Scalar> {
     factorize_req: StackReq,
     solve_req: StackReq,
     factorized: bool,
+    /// the number of perturbed pivots of the last LDLT decomposition
+    perturbed: usize,
+}
+
+/// The number of pivots of an `L D L^T` decomposition that the static pivoting has
+/// replaced by `+/- delta`, i.e. the entries of `D` with `|d| <= delta`: every pivot
+/// with `|d| <= delta` is replaced by `+/- delta`. faer counts them only with given
+/// signs of the pivots (`LdltRegularization::dynamic_regularization_signs`), hence they
+/// are counted in the factor: `D` is on the diagonal of the dense block of every
+/// supernode, or the first value of every column of a simplicial factor.
+fn perturbed_pivots<T: Scalar>(
+    symbolic: &SymbolicCholesky<usize>,
+    l_values: &[T],
+    delta: f64,
+) -> usize {
+    let small = |d: T| d.to_f64().abs() <= delta;
+    match symbolic.raw() {
+        SymbolicCholeskyRaw::Supernodal(this) => {
+            let ldlt = SupernodalLdltRef::new(this, l_values);
+            (0..this.n_supernodes())
+                .map(|s| {
+                    let block = ldlt.supernode(s).val();
+                    (0..block.ncols()).filter(|&j| small(block[(j, j)])).count()
+                })
+                .sum()
+        }
+        SymbolicCholeskyRaw::Simplicial(this) => {
+            let col_ptr = this.col_ptr();
+            (0..this.nrows())
+                .filter(|&j| small(l_values[col_ptr[j]]))
+                .count()
+        }
+    }
 }
 
 fn buffer(req: StackReq) -> Result<MemBuffer, String> {
@@ -192,6 +225,7 @@ impl<T: Scalar> Factor<T> {
             perm_fwd: vec![0; k],
             perm_inv: vec![0; k],
             values: Vec::with_capacity(pattern.row_idx().len()),
+            perturbed: 0,
             rhs: vec![T::from_f64(0.0); n],
             factorize_req,
             solve_req,
@@ -207,6 +241,7 @@ impl<T: Scalar> Factor<T> {
         par: Par,
     ) -> Result<(), String> {
         self.factorized = false;
+        self.perturbed = 0;
         self.values.clear();
         self.values.extend(values.iter().map(|&v| T::from_f64(v)));
         let a = SparseColMatRef::new(pattern, &self.values);
@@ -257,6 +292,10 @@ impl<T: Scalar> Factor<T> {
                         Default::default(),
                     )
                     .map_err(|e| format!("LDLT failed: {e:?}"))?;
+                // the pivots replaced by +/- eps, in the precision of the factor
+                let delta = eps.to_f64();
+                self.perturbed =
+                    perturbed_pivots(self.chol.as_ref().unwrap(), &self.l_values, delta);
             }
             Kind::Lblt => {
                 self.chol
@@ -329,6 +368,8 @@ pub struct SolveInfo {
     pub backward_error: f64,
     /// number of refinement steps
     pub refinement_steps: usize,
+    /// relative residual `|b - A x| / |b|` (max-norms; `|b - A x|` for `b = 0`)
+    pub residual: f64,
 }
 
 /// A sparse direct solver with a re-usable symbolic analysis.
@@ -451,6 +492,15 @@ impl Solver {
         }
     }
 
+    /// The number of perturbed pivots of the last factorization (static pivoting of
+    /// the LDLT decomposition; 0 for the other kinds).
+    pub fn perturbed_pivots(&self) -> usize {
+        match &self.inner {
+            Inner::F64(f) => f.perturbed,
+            Inner::F32(f) => f.perturbed,
+        }
+    }
+
     fn solve_raw(&mut self, x: &mut [f64]) -> Result<(), String> {
         let par = self.par;
         match &mut self.inner {
@@ -487,8 +537,12 @@ impl Solver {
     }
 
     /// Solve `A x = b` with up to `max_refinement` steps of iterative refinement in
-    /// double precision, until the backward error is below `tol`. The refinement stops
-    /// if the backward error is not reduced by a factor of two.
+    /// double precision, until the backward error is below `tol`. If pivots were
+    /// perturbed (static pivoting of the LDLT), the refinement also continues until the
+    /// relative residual `|b - A x| / |b|` is below `tol`: the refinement recovers the
+    /// solution of a nonsingular matrix, but not the part of `b` outside the range of a
+    /// singular matrix. The refinement stops if its measure (the residual with perturbed
+    /// pivots, else the backward error) is not reduced by a factor of two.
     pub fn solve(
         &mut self,
         b: &[f64],
@@ -501,14 +555,28 @@ impl Solver {
         if !self.is_factorized() {
             return Err("the matrix is not factorized".into());
         }
+        let perturbed = self.perturbed_pivots() > 0;
+        let inf = |v: &[f64]| v.iter().fold(0.0_f64, |m, a| m.max(a.abs()));
+        let b_norm = inf(b);
+        let relative = |r: &[f64]| {
+            if b_norm > 0.0 {
+                inf(r) / b_norm
+            } else {
+                inf(r)
+            }
+        };
+        let done = |berr: f64, res: f64| berr <= tol && (!perturbed || res <= tol);
+        let measure = |berr: f64, res: f64| if perturbed { res } else { berr };
+
         let mut x = b.to_vec();
         self.solve_raw(&mut x)?;
         let mut r = vec![0.0; self.n];
         self.residual(&x, b, &mut r);
         let mut berr = self.backward_error(&x, b, &r);
+        let mut res = relative(&r);
         let mut steps = 0;
         let mut dx = vec![0.0; self.n];
-        while steps < max_refinement && berr.is_finite() && berr > tol {
+        while steps < max_refinement && berr.is_finite() && !done(berr, res) {
             dx.copy_from_slice(&r);
             self.solve_raw(&mut dx)?;
             let x_old = x.clone();
@@ -516,13 +584,17 @@ impl Solver {
                 *xi += di;
             }
             self.residual(&x, b, &mut r);
-            let new = self.backward_error(&x, b, &r);
+            let (new_berr, new_res) = (self.backward_error(&x, b, &r), relative(&r));
             steps += 1;
-            // stop if the error is not reduced by a factor of two (also for NaN)
-            let converging = new < 0.5 * berr;
-            let not_worse = new <= berr;
+            // stop if the measure is not reduced by a factor of two (also for NaN)
+            let (old, new) = (measure(berr, res), measure(new_berr, new_res));
+            let converging = new < 0.5 * old;
+            // with perturbed pivots, only a converging step is kept: a step of a
+            // singular matrix enlarges the solution along its null space
+            let not_worse = !perturbed && new <= old;
             if converging || not_worse {
-                berr = new;
+                berr = new_berr;
+                res = new_res;
             } else {
                 // diverged: keep the previous solution
                 x = x_old;
@@ -532,11 +604,13 @@ impl Solver {
                 break;
             }
         }
+        let residual = if berr.is_finite() { res } else { f64::NAN };
         Ok((
             x,
             SolveInfo {
                 backward_error: berr,
                 refinement_steps: steps,
+                residual,
             },
         ))
     }

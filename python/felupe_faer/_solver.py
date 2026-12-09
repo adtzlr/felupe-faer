@@ -53,6 +53,12 @@ class FaerSolver:
         The relative perturbation of tiny pivots of the :math:`LDL^T` decomposition
         (static pivoting). If None (default), the square root of the machine epsilon
         of the factorization.
+    singular : str, optional
+        What happens if the matrix is singular, see the notes: ``"nan"`` (default)
+        returns NaN-values with a :class:`~scipy.sparse.linalg.MatrixRankWarning`, like
+        :func:`scipy.sparse.linalg.spsolve` for an exactly singular matrix;
+        ``"warn"`` returns the solution of the perturbed matrix with the warning;
+        ``"raise"`` raises a :class:`numpy.linalg.LinAlgError`.
 
     Notes
     -----
@@ -71,7 +77,30 @@ class FaerSolver:
             + \| \boldsymbol{b} \|_\infty
         }
 
-    The attribute ``info`` holds the timings and the backward error of the last call.
+    The static pivoting of the :math:`LDL^T` decomposition replaces tiny pivots, so a
+    nearby, nonsingular matrix is factorized. For a nonsingular matrix, e.g. of a
+    saddle point problem, the iterative refinement with the original matrix recovers
+    the solution. For a singular matrix, e.g. of a model without enough boundary
+    conditions, the solution of the perturbed matrix is large and its backward error
+    is small, because :math:`\| \boldsymbol{A} \|\ \| \boldsymbol{x} \|` is large.
+    Hence, the matrix is considered as singular if pivots were perturbed and the
+    relative residual
+
+    ..  math::
+        :label: faer-residual
+
+        \rho = \frac{
+            \| \boldsymbol{b} - \boldsymbol{A}\ \boldsymbol{x} \|_\infty
+        }{
+            \| \boldsymbol{b} \|_\infty
+        }
+
+    of the solution is above the square root of the tolerance of the backward error,
+    i.e. the part of the right-hand side outside the range of the matrix (e.g. the
+    unbalanced forces of a body without supports) remains.
+
+    The attribute ``info`` holds the timings, the backward error, the relative
+    residual and the number of perturbed pivots of the last call.
 
     Examples
     --------
@@ -96,6 +125,7 @@ class FaerSolver:
         tol=None,
         threads=1,
         perturbation=None,
+        singular="nan",
     ):
         if dtype is not None:
             dtype = np.dtype(dtype)
@@ -103,6 +133,8 @@ class FaerSolver:
                 raise ValueError("dtype must be None, numpy.float32 or numpy.float64.")
         if symmetric not in (None, True, False):
             raise ValueError("symmetric must be None, True or False.")
+        if singular not in ("nan", "warn", "raise"):
+            raise ValueError('singular must be "nan", "warn" or "raise".')
 
         self.symmetric = symmetric
         self.dtype = dtype
@@ -112,6 +144,7 @@ class FaerSolver:
         self.tol = tol
         self.threads = threads
         self.perturbation = perturbation
+        self.singular = singular
 
         self._pattern = None
         self._solvers = {}
@@ -206,6 +239,7 @@ class FaerSolver:
 
         self._update_pattern(A)
         tol = self._tolerance(A, b)
+        self.info["singular"] = False
         dtype = np.result_type(A.dtype, b.dtype, np.float32)
 
         data = A.data.astype(np.float64, copy=False)
@@ -222,10 +256,13 @@ class FaerSolver:
 
                 X = np.empty_like(B, order="F")
                 errors = np.zeros(B.shape[1])
+                residuals = np.zeros(B.shape[1])
                 steps = 0
 
                 for j in range(B.shape[1]):
-                    X[:, j], errors[j], s = solver.solve(B[:, j], self.refine, tol)
+                    X[:, j], errors[j], s, residuals[j] = solver.solve(
+                        B[:, j], self.refine, tol
+                    )
                     steps = max(steps, s)
 
                 error = errors.max(initial=0.0)
@@ -236,6 +273,8 @@ class FaerSolver:
                     solve=time.perf_counter() - t1,
                     backward_error=float(error),
                     refinement_steps=steps,
+                    residual=float(residuals.max(initial=0.0)),
+                    perturbed_pivots=solver.perturbed_pivots,
                 )
 
             except RuntimeError as exception:
@@ -243,7 +282,7 @@ class FaerSolver:
                 error = np.inf
 
             if error <= tol:
-                return X.reshape(b.shape).astype(dtype, copy=False)
+                return self._singular(X.reshape(b.shape).astype(dtype, copy=False), tol)
 
             # the fallbacks (sticky for the pattern): double precision, then LU
             if self._single:
@@ -263,6 +302,33 @@ class FaerSolver:
 
                 warnings.warn("Matrix is exactly singular", MatrixRankWarning, stacklevel=3)
                 return np.full(b.shape, np.nan, dtype=dtype)
+
+    def _singular(self, x, tol):
+        "Check a solution of the perturbed LDLT for a singular matrix."
+
+        perturbed = self.info.get("perturbed_pivots", 0)
+        residual = self.info.get("residual", 0.0)
+        singular = bool(perturbed > 0 and residual > np.sqrt(tol))
+        self.info["singular"] = singular
+
+        if not singular:
+            return x
+
+        message = (
+            f"Matrix is singular: {perturbed} pivot(s) of the LDLT decomposition were "
+            f"perturbed and the relative residual {residual:.1e} of the solution "
+            "remains, e.g. of a model without enough boundary conditions."
+        )
+
+        if self.singular == "raise":
+            raise np.linalg.LinAlgError(message)
+
+        warnings.warn(message, MatrixRankWarning, stacklevel=4)
+
+        if self.singular == "warn":
+            return x
+
+        return np.full_like(x, np.nan)
 
     def __call__(self, A, b):
         """Solve the linear equation system ``A x = b``.

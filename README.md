@@ -61,6 +61,7 @@ job.evaluate(solver=ff.FaerSolver())  # or solver=ff.spsolve
 | `ordering` | `"metis"` | Nested dissection by METIS. Vertices of a very high degree, e.g. the center points of multi-point constraints, are ordered last (`pfactor=100`). Alternatives are `"amd"`, `"natural"` or a custom permutation. |
 | `refine`, `tol` | `10`, `None` | Iterative refinement in double precision until the normwise backward error is below the tolerance. By default, the tolerance is the square root of the machine epsilon of the lowest precision of `A` and `b`, as in FElupe's `SuperLUSolver`. |
 | `threads` | `1` | The threads of the factorization (`None`: all). Always single-threaded in Pyodide. |
+| `singular` | `"nan"` | A singular matrix (see below) returns NaN-values with a `MatrixRankWarning`, like `scipy.sparse.linalg.spsolve`. `"warn"`: the solution of the perturbed matrix with the warning, `"raise"`: a `numpy.linalg.LinAlgError`. |
 
 The ordering and the symbolic factorization are kept as long as the sparsity pattern
 of the matrix does not change, i.e. over all Newton-Raphson iterations and substeps.
@@ -75,8 +76,30 @@ invalidating the cached symbolic factorization. Instead, pivots smaller than
 The iterative refinement with the original matrix recovers the solution, and the
 backward error shows whether this succeeded (otherwise, the solver falls back to
 `LU`). This also solves saddle-point problems with a zero diagonal block, e.g. of
-mixed-field formulations. A side effect: a singular matrix, e.g. with missing boundary
-conditions, leads to a large solution of a nearby matrix instead of NaN-values.
+mixed-field formulations.
+
+A singular matrix, e.g. of a model without enough boundary conditions, would give a
+large solution of the nearby matrix, with a small backward error (because `‖A‖ ‖x‖` is
+large). With perturbed pivots, the refinement therefore continues until the relative
+residual `‖b − A x‖ / ‖b‖` is small, too. For a nonsingular matrix, it converges; for a
+singular matrix, the part of `b` outside the range of `A` remains, e.g. the unbalanced
+forces of a body without supports. If pivots were perturbed and the relative residual
+stays above the square root of the tolerance, the matrix is singular: by default, the
+solver returns NaN-values with a `MatrixRankWarning`, like `scipy.sparse.linalg.spsolve`
+for an exactly singular matrix, so the Newton-Raphson method of FElupe stops at once
+with this message:
+
+```
+MatrixRankWarning: Matrix is singular: 6 pivot(s) of the LDLT decomposition were perturbed
+and the relative residual 7.1e+00 of the solution remains, e.g. of a model without enough
+boundary conditions.
+```
+
+The number of perturbed pivots is the number of the missing constraints, e.g. the six
+rigid body motions of a body without supports. `FaerSolver(singular="warn")` returns
+the solution of the perturbed matrix with the warning, `singular="raise"` raises a
+`numpy.linalg.LinAlgError`. `solver.info` has the number of `perturbed_pivots`, the
+relative `residual` and whether the matrix was `singular`.
 
 ## Benchmarks
 

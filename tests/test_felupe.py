@@ -105,3 +105,32 @@ def test_follower_pressure():
 
     solver = compare(model, [0.1, 0.2, 0.3], ff.FaerSolver())
     assert solver.info["kind"] == "lu"
+
+
+@pytest.mark.parametrize("dtype", [None, np.float32])
+def test_missing_boundary_conditions(dtype):
+    "A body without supports: singular, the Newton-Raphson method fails with NaN-values."
+    from scipy.sparse.linalg import MatrixRankWarning
+
+    mesh = fem.Cube(n=4)
+    region = fem.RegionHexahedron(mesh)
+    field = fem.FieldContainer([fem.Field(region, dim=3)])
+    solid = fem.SolidBody(fem.NeoHooke(mu=1.0, bulk=2.0), field)
+    right = np.flatnonzero(mesh.points[:, 0] == 1.0)
+    load = fem.PointLoad(field, points=right, values=[0.1, 0.0, 0.0])
+    step = fem.Step(items=[solid, load], boundaries={})
+    solver = ff.FaerSolver(dtype=dtype)
+
+    with pytest.warns(MatrixRankWarning, match="6 pivot"), pytest.raises(Exception, match="NaN"):
+        fem.Job(steps=[step]).evaluate(solver=solver, verbose=0)
+
+    # the six rigid body motions
+    assert solver.info["perturbed_pivots"] == 6
+    assert solver.info["singular"]
+
+
+def test_supported_body_is_not_singular():
+    "The same body, clamped at x = 0: no perturbed pivots."
+    solver = compare(compression(), [-0.1], ff.FaerSolver())
+    assert solver.info["perturbed_pivots"] == 0
+    assert not solver.info["singular"]

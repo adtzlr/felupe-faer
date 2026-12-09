@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- Detect singular matrices of the `LDLᵀ` decomposition with static pivoting (#7): the solver counts the perturbed pivots, and with perturbed pivots, the iterative refinement continues until the relative residual `‖b − A x‖ / ‖b‖` is below the tolerance. If it stays above the square root of the tolerance, the matrix is singular, e.g. of a model without enough boundary conditions: `FaerSolver(singular="nan")` (default) returns NaN-values with a `MatrixRankWarning`, `"warn"` the solution of the perturbed matrix with the warning, `"raise"` raises a `numpy.linalg.LinAlgError`. `solver.info` has `perturbed_pivots`, `residual` and `singular`.
+- `_core.Solver.perturbed_pivots`, and `_core.Solver.solve()` returns the relative residual, too.
+
 ## [0.1.1] - 2026-12-09
 
 ### Added
