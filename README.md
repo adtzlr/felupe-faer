@@ -103,6 +103,15 @@ hex8 25³ model and 2.19 s for the tet10 13³ model on the same machine.
 
 Reproduce with `python benchmarks/benchmark.py hex8:18 hex20:13 tet10:13`.
 
+### In Pyodide
+
+The same script runs in Pyodide. In the browser, serve the folder `benchmarks` (e.g.
+`python -m http.server -d benchmarks`) and open `browser.html`: it installs
+felupe-faer (from PyPI or the URL of a wheel) and FElupe with micropip in a web worker
+and runs the models. In Node, run it in a Pyodide venv (`pyodide venv`). The wheel
+workflow runs it in Node and natively on the same runner and shows both tables in the
+summary of the job `pyodide`.
+
 ## Development
 
 ```bash
