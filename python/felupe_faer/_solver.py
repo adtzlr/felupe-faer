@@ -1,4 +1,3 @@
-import sys
 import time
 import warnings
 
@@ -51,7 +50,7 @@ class FaerSolver:
         all threads of the global rayon pool (see the environment variable
         ``RAYON_NUM_THREADS``). ``"auto"`` (default) uses one thread for a factor
         :math:`L` with less than ``AUTO_THREADS`` (40 million) values, or twice as many
-        in single precision, and all threads for a larger one (on Android always one): the threads run the dense kernels of the supernodes, which pay
+        in single precision, and all threads for a larger one: the threads run the dense kernels of the supernodes, which pay
         off only for the large supernodes of large models. The analysis is always
         single-threaded, and so is everything in WebAssembly (Pyodide).
     perturbation : float or None, optional
@@ -272,15 +271,9 @@ class FaerSolver:
 
     def _auto_threads(self, solver, A):
         """The threads of ``threads="auto"`` for a solver: all (0) for a factor with at
-        least ``AUTO_THREADS`` values (twice as many in single precision), else one.
-        LU has no size of its factor before the numeric factorization: it takes the
-        threads of a symmetric decomposition of the pattern, else its factor is
-        estimated by ten times the entries of A. On Android, always one thread: the
-        cores of different speeds of a phone make more threads slower (a Galaxy S24
-        was 1.7 to 2.5 times slower with two threads)."""
-
-        if sys.platform == "android":
-            return 1
+        least ``AUTO_THREADS`` values (twice as many in single precision), else one. LU has no size of its factor before
+        the numeric factorization: it takes the threads of a symmetric decomposition of
+        the pattern, else its factor is estimated by ten times the entries of A."""
 
         values = solver.factor_nnz
 

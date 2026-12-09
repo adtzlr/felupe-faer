@@ -344,16 +344,6 @@ def test_auto_threads(symmetric, monkeypatch):
     np.testing.assert_allclose(x1, x2, rtol=1e-12)
 
 
-def test_auto_threads_on_android(monkeypatch):
-    "One thread on Android, whose cores of different speeds make threads slower."
-    A = laplace(14, dim=3)
-    monkeypatch.setattr(ff._solver, "AUTO_THREADS", 1)
-    monkeypatch.setattr(ff._solver.sys, "platform", "android")
-    solver = ff.FaerSolver()
-    solver(A, np.ones(A.shape[0]))
-    assert solver.info["threads"] == 1
-
-
 def test_threads_of_the_core():
     "The threads of a solver change without a new analysis."
     A = laplace(10, dim=3)

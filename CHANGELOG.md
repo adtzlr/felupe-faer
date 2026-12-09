@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Changed
-- The default of `threads` is `"auto"` (#11): one thread for a factor `L` with less than 40 million values (80 million in single precision), all threads for a larger one, always one thread on Android (cores of different speeds). faer runs the dense kernels of the supernodes on the threads, which pay off only for large models (`benchmarks/threads.py`, the workflow `benchmark`). It was `threads=1`.
+- The default of `threads` is `"auto"` (#11): one thread for a factor `L` with less than 40 million values (80 million in single precision), all threads for a larger one. faer runs the dense kernels of the supernodes on the threads, which pay off only for large models (`benchmarks/threads.py`, the workflow `benchmark`). It was `threads=1`.
 
 ### Added
 - `_core.Solver.threads` changes the threads after the analysis. `solver.info["threads"]` has the threads of the last factorization (0: all).
