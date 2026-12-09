@@ -6,8 +6,8 @@ build-backend = "maturin"
 name = "felupe-faer"
 description = "Sparse direct solver for FElupe based on the supernodal factorizations of faer"
 readme = "README.md"
-license = "MIT"
-license-files = ["LICENSE"]
+license = "MIT AND Apache-2.0"
+license-files = ["LICENSE", "LICENSES/*.txt"]
 authors = [{ name = "Andreas Dutzler" }]
 requires-python = ">=3.11"
 dependencies = ["numpy", "scipy"]
@@ -16,7 +16,13 @@ classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Science/Research",
     "Operating System :: OS Independent",
+    "Environment :: WebAssembly :: Emscripten",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Programming Language :: Rust",
     "Topic :: Scientific/Engineering :: Mathematics",
 ]
@@ -27,6 +33,8 @@ test = ["pytest", "felupe"]
 
 [project.urls]
 Repository = "https://github.com/adtzlr/felupe-faer"
+Issues = "https://github.com/adtzlr/felupe-faer/issues"
+Changelog = "https://github.com/adtzlr/felupe-faer/blob/main/CHANGELOG.md"
 
 [tool.maturin]
 python-source = "python"

@@ -16,6 +16,13 @@ Pyodide (e.g. for felupe-studio).
 pip install felupe-faer
 ```
 
+In Pyodide (e.g. in the browser), install the WebAssembly wheel from PyPI with micropip.
+
+```python
+import micropip
+await micropip.install("felupe-faer")
+```
+
 The package depends only on NumPy and SciPy, not on FElupe. Wheels are built with
 maturin for Linux, macOS and Windows (Python ≥ 3.11, `abi3`). The Rust sources include
 faer and METIS (vendored, no system libraries).
@@ -102,4 +109,6 @@ pytest tests
 
 ## License
 
-MIT. faer is MIT-licensed, METIS is Apache-2.0-licensed.
+felupe-faer is licensed under the MIT license. The compiled extension includes faer
+(MIT) and METIS/GKlib (Apache-2.0), see [`LICENSES`](LICENSES). The wheels are
+therefore distributed under `MIT AND Apache-2.0`.
