@@ -324,6 +324,38 @@ def test_threads():
     x1 = ff.FaerSolver(threads=1)(A, b)
     x2 = ff.FaerSolver(threads=None)(A, b)
     np.testing.assert_allclose(x1, x2, rtol=1e-12)
+    with pytest.raises(ValueError, match="threads must be"):
+        ff.FaerSolver(threads=0)
+
+
+@pytest.mark.parametrize("symmetric", [None, False])
+def test_auto_threads(symmetric, monkeypatch):
+    "One thread for a small factor, all threads from AUTO_THREADS values on (#11)."
+    A = laplace(14, dim=3)
+    b = np.ones(A.shape[0])
+    solver = ff.FaerSolver(symmetric=symmetric)
+    x1 = solver(A, b)
+    assert solver.info["threads"] == 1
+
+    monkeypatch.setattr(ff._solver, "AUTO_THREADS", 1)
+    solver = ff.FaerSolver(symmetric=symmetric)
+    x2 = solver(A, b)
+    assert solver.info["threads"] == 0
+    np.testing.assert_allclose(x1, x2, rtol=1e-12)
+
+
+def test_threads_of_the_core():
+    "The threads of a solver change without a new analysis."
+    A = laplace(10, dim=3)
+    b = np.ones(A.shape[0])
+    solver = Solver(A.indptr.astype(np.int64), A.indices.astype(np.int64), A.shape[0], threads=1)
+    solver.factorize(A.data)
+    x1 = solver.solve(b, 10, 1e-14)[0]
+    solver.threads = 0
+    assert solver.threads == 0
+    solver.factorize(A.data)
+    x2 = solver.solve(b, 10, 1e-14)[0]
+    np.testing.assert_allclose(x1, x2, rtol=1e-12)
 
 
 @pytest.mark.parametrize("kind", ["llt", "ldlt", "lblt", "lu"])
