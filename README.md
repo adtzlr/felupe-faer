@@ -20,6 +20,10 @@ The package depends only on NumPy and SciPy, not on FElupe. Wheels are built wit
 maturin for Linux, macOS and Windows (Python ≥ 3.11, `abi3`). The Rust sources include
 faer and METIS (vendored, no system libraries).
 
+For Pyodide, the wheel is built with `pyodide build` for `wasm32-unknown-emscripten`
+with WebAssembly SIMD (`simd128`), which is supported by all current browsers and Node.
+`felupe_faer._core.simd128` shows whether the extension was compiled with SIMD.
+
 ## Usage
 
 ```python

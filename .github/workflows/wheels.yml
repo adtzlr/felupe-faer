@@ -69,9 +69,8 @@ jobs:
           path: dist
 
   pyodide:
-    # experimental: the Pyodide (WebAssembly) wheel for felupe-studio
+    # the Pyodide (WebAssembly) wheel for felupe-studio
     runs-on: ubuntu-latest
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -83,6 +82,9 @@ jobs:
           pyodide xbuildenv install
           echo "EMSCRIPTEN_VERSION=$(pyodide config get emscripten_version)" >> $GITHUB_ENV
           echo "RUST_TOOLCHAIN=$(pyodide config get rust_toolchain)" >> $GITHUB_ENV
+          # append WebAssembly SIMD to the Rust flags of Pyodide (the variable
+          # replaces the configured value, it does not extend it)
+          echo "CARGO_TARGET_WASM32_UNKNOWN_EMSCRIPTEN_RUSTFLAGS=$(pyodide config get rustflags) -C target-feature=+simd128" >> $GITHUB_ENV
       - uses: mymindstorm/setup-emsdk@v14
         with:
           version: ${{ env.EMSCRIPTEN_VERSION }}
@@ -96,8 +98,16 @@ jobs:
       - name: Test in Pyodide (Node)
         run: |
           pyodide venv .venv-pyodide
-          .venv-pyodide/bin/pip install dist/*.whl pytest
-          .venv-pyodide/bin/python -m pytest tests/test_spsolve.py -v
+          .venv-pyodide/bin/pip install dist/*.whl pytest felupe
+          .venv-pyodide/bin/python -c "import felupe_faer._core as c; assert c.simd128, 'built without simd128'"
+          .venv-pyodide/bin/python -m pytest tests -v
+          .venv-pyodide/bin/python -m pytest --doctest-modules --pyargs felupe_faer
+      - name: Count the SIMD instructions in the extension
+        run: |
+          unzip -oq dist/*.whl -d /tmp/whl
+          "$(dirname "$(which emcc)")/../bin/wasm-dis" /tmp/whl/felupe_faer/_core*.so -o /tmp/core.wat
+          echo "f64x2: $(grep -c 'f64x2\.' /tmp/core.wat), f32x4: $(grep -c 'f32x4\.' /tmp/core.wat)"
+          test "$(grep -c 'f64x2\.' /tmp/core.wat)" -gt 0
       - uses: actions/upload-artifact@v4
         with:
           name: wheels-pyodide

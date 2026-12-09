@@ -139,5 +139,7 @@ impl PySolver {
 fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PySolver>()?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
+    // true if the extension was compiled for WebAssembly with SIMD (simd128)
+    m.add("simd128", cfg!(target_feature = "simd128"))?;
     Ok(())
 }
