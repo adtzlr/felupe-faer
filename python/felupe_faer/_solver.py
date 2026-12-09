@@ -286,43 +286,34 @@ class FaerSolver:
         B = np.asfortranarray(b.reshape(len(b), -1), dtype=np.float64)
 
         while True:
-            kind, single = self._kinds[0], self._single
-            solver = self._solver(A, kind, single)
-
-            try:
-                t0 = time.perf_counter()
-                solver.factorize(data)
-                t1 = time.perf_counter()
-
-                X = np.empty_like(B, order="F")
-                errors = np.zeros(B.shape[1])
-                residuals = np.zeros(B.shape[1])
-                steps = 0
-
-                for j in range(B.shape[1]):
-                    X[:, j], errors[j], s, residuals[j] = solver.solve(
-                        B[:, j], self.refine, tol
-                    )
-                    steps = max(steps, s)
-
-                error = errors.max(initial=0.0)
-                self.info.update(
-                    kind=kind,
-                    dtype="float32" if single else "float64",
-                    factorize=t1 - t0,
-                    solve=time.perf_counter() - t1,
-                    backward_error=float(error),
-                    refinement_steps=steps,
-                    residual=float(residuals.max(initial=0.0)),
-                    perturbed_pivots=solver.perturbed_pivots,
-                )
-
-            except RuntimeError as exception:
-                self.info["error"] = str(exception)
-                error = np.inf
+            X, error = self._attempt(A, data, B, self._kinds[0], self._single, tol)
 
             if error <= tol:
-                return self._singular(X.reshape(b.shape).astype(dtype, copy=False), tol)
+                x = X.reshape(b.shape).astype(dtype, copy=False)
+
+                if not self._suspected(tol):
+                    return x
+
+                # a singular matrix is suspected: first the fallback to double
+                # precision (the static pivoting in single precision perturbs more
+                # pivots, e.g. of a saddle point problem), sticky for the pattern
+                if self._single:
+                    self._single = False
+                    continue
+
+                # then LU confirms it: a nonsingular matrix has a small residual of
+                # LU, which is used for the pattern from now on
+                if "lu" in self._kinds[1:]:
+                    suspected = dict(self.info)
+                    Y, lu_error = self._attempt(A, data, B, "lu", False, tol)
+
+                    if lu_error <= tol and not self._suspected(tol, lu=True):
+                        self._kinds = ["lu"]
+                        return Y.reshape(b.shape).astype(dtype, copy=False)
+
+                    self.info = suspected
+
+                return self._singular(x)
 
             # the fallbacks (sticky for the pattern): double precision, then LU
             if self._single:
@@ -343,16 +334,59 @@ class FaerSolver:
                 warnings.warn("Matrix is exactly singular", MatrixRankWarning, stacklevel=3)
                 return np.full(b.shape, np.nan, dtype=dtype)
 
-    def _singular(self, x, tol):
-        "Check a solution of the perturbed LDLT for a singular matrix."
+    def _attempt(self, A, data, B, kind, single, tol):
+        """Factorize and solve with a kind and a precision. Return the solutions and the
+        largest backward error (infinite if the factorization failed)."""
+
+        solver = self._solver(A, kind, single)
+        X = None
+
+        try:
+            t0 = time.perf_counter()
+            solver.factorize(data)
+            t1 = time.perf_counter()
+
+            X = np.empty_like(B, order="F")
+            errors = np.zeros(B.shape[1])
+            residuals = np.zeros(B.shape[1])
+            steps = 0
+
+            for j in range(B.shape[1]):
+                X[:, j], errors[j], s, residuals[j] = solver.solve(B[:, j], self.refine, tol)
+                steps = max(steps, s)
+
+            error = errors.max(initial=0.0)
+            self.info.update(
+                kind=kind,
+                dtype="float32" if single else "float64",
+                factorize=t1 - t0,
+                solve=time.perf_counter() - t1,
+                backward_error=float(error),
+                refinement_steps=steps,
+                residual=float(residuals.max(initial=0.0)),
+                perturbed_pivots=solver.perturbed_pivots,
+            )
+
+        except RuntimeError as exception:
+            self.info["error"] = str(exception)
+            error = np.inf
+
+        return X, error
+
+    def _suspected(self, tol, lu=False):
+        """Whether the relative residual of the last attempt remains above the square
+        root of the tolerance, for the LDLT only with perturbed pivots."""
+
+        perturbed = self.info.get("perturbed_pivots", 0) > 0
+        residual = self.info.get("residual", 0.0) > np.sqrt(tol)
+        return bool((perturbed or lu) and residual)
+
+    def _singular(self, x):
+        "Return a solution of a singular matrix, see ``singular``."
 
         perturbed = self.info.get("perturbed_pivots", 0)
         residual = self.info.get("residual", 0.0)
-        singular = bool(perturbed > 0 and residual > np.sqrt(tol))
-        self.info["singular"] = singular
-
-        if not singular:
-            return x
+        self.info["singular"] = True
 
         message = (
             f"Matrix is singular: {perturbed} pivot(s) of the LDLT decomposition were "

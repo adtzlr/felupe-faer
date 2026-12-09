@@ -99,10 +99,15 @@ large). With perturbed pivots, the refinement therefore continues until the rela
 residual `‖b − A x‖ / ‖b‖` is small, too. For a nonsingular matrix, it converges; for a
 singular matrix, the part of `b` outside the range of `A` remains, e.g. the unbalanced
 forces of a body without supports. If pivots were perturbed and the relative residual
-stays above the square root of the tolerance, the matrix is singular: by default, the
-solver returns NaN-values with a `MatrixRankWarning`, like `scipy.sparse.linalg.spsolve`
-for an exactly singular matrix, so the Newton-Raphson method of FElupe stops at once
-with this message:
+stays above the square root of the tolerance, a singular matrix is suspected. A
+factorization in single precision is repeated in double precision first, because the
+static pivoting in single precision perturbs far more pivots, e.g. of a saddle point
+problem. In double precision, `LU` (with `symmetric=None`) confirms it: a nonsingular
+but ill-conditioned matrix, with a pivot below the perturbation, has a small residual
+of `LU`, which is then used for the pattern. Otherwise, the matrix is singular: by
+default, the solver returns NaN-values with a `MatrixRankWarning`, like
+`scipy.sparse.linalg.spsolve` for an exactly singular matrix, so the Newton-Raphson
+method of FElupe stops at once with this message:
 
 ```
 MatrixRankWarning: Matrix is singular: 6 pivot(s) of the LDLT decomposition were perturbed
@@ -115,6 +120,31 @@ rigid body motions of a body without supports. `FaerSolver(singular="warn")` ret
 the solution of the perturbed matrix with the warning, `singular="raise"` raises a
 `numpy.linalg.LinAlgError`. `solver.info` has the number of `perturbed_pivots`, the
 relative `residual` and whether the matrix was `singular`.
+
+### Indefinite matrices
+
+Saddle point problems (constraints by Lagrange multipliers, the three-field variation
+u-p-J) and the tangents of unstable structures (buckling) are indefinite. The
+`LDLᵀ` decomposition with static pivoting solves all of them in double precision,
+with a few refinement steps for the perturbed pivots of the saddle points; the
+negative pivots of a buckled column are no problem. The `LBLᵀ` decomposition of faer
+(`kind="lblt"` of the core) pivots only inside the supernodes: it is 2 to 7 times
+slower than `LDLᵀ`, mostly slower than `LU`, and fails for the Lagrange multipliers of
+tie constraints, whose zero pivots can't be interchanged within their supernode. Hence,
+it is not used as a fallback; `LU` is faster and more robust. In single precision, the
+static pivoting perturbs many more pivots of the saddle points (343 instead of 135 for
+u-p-J), and the refinement fails: the solver switches to double precision.
+
+Numeric factorization in double precision (`benchmarks/indefinite.py`, METIS):
+
+| matrix | n | `LDLᵀ` | `LBLᵀ` | `LU` | perturbed pivots of `LDLᵀ` |
+|---|---|---|---|---|---|
+| saddle point, random constraints | 1 384 | 6 ms | 17 ms | 23 ms | 0 |
+| tie constraints, Lagrange multipliers | 1 533 | 9 ms | fails | 13 ms | 189 |
+| three-field variation, bulk 5000 | 1 854 | 6 ms | 39 ms | 26 ms | 135 |
+| three-field variation, bulk 5·10⁵, stretch 1.3 | 1 854 | 5 ms | 38 ms | 23 ms | 304 (9 refinement steps) |
+| column near buckling | 1 392 | 5 ms | 17 ms | 4 ms | 0 |
+| column beyond buckling | 6 372 | 38 ms | 86 ms | 36 ms | 0 |
 
 ## Benchmarks
 

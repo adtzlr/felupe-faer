@@ -134,3 +134,26 @@ def test_supported_body_is_not_singular():
     solver = compare(compression(), [-0.1], ff.FaerSolver())
     assert solver.info["perturbed_pivots"] == 0
     assert not solver.info["singular"]
+
+
+def test_three_field_variation_in_single_precision():
+    """The static pivoting in single precision perturbs many pivots of the saddle point
+    problem, and the refinement does not converge: the solver switches to double
+    precision instead of considering the matrix as singular (#10)."""
+    mesh = fem.Cube(n=6)
+    region = fem.RegionHexahedron(mesh)
+    field = fem.FieldsMixed(region, n=3)
+    boundaries = fem.dof.uniaxial(field, clamped=True)
+    solid = fem.SolidBody(fem.ThreeFieldVariation(fem.NeoHooke(mu=1.0, bulk=5000.0)), field)
+    _, dof1 = fem.dof.partition(field, boundaries)
+    A = solid.assemble.matrix(field).tocsr()[dof1][:, dof1]
+    b = np.random.default_rng(0).standard_normal(A.shape[0])
+
+    for dtype in [None, np.float32]:
+        solver = ff.FaerSolver(dtype=dtype)
+        x = solver(A.astype(np.float32), b.astype(np.float32))
+        assert not solver.info["singular"]
+        assert solver.info["kind"] == "ldlt" and solver.info["dtype"] == "float64"
+        assert solver.info["perturbed_pivots"] > 0
+        r = A @ x.astype(float) - b
+        assert np.abs(r).max() < 1e-3 * np.abs(b).max()
