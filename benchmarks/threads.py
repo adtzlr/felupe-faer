@@ -31,6 +31,12 @@ def processor():
                 for line in f:
                     if line.startswith("model name"):
                         return line.split(":", 1)[1].strip()
+        if sys.platform == "android" or hasattr(sys, "getandroidapilevel"):
+            soc = subprocess.run(
+                ["getprop", "ro.soc.model"], capture_output=True, text=True
+            ).stdout.strip()
+            if soc:
+                return soc
         if sys.platform == "darwin":
             return subprocess.run(
                 ["sysctl", "-n", "machdep.cpu.brand_string"],
@@ -63,6 +69,11 @@ def main(argv=None):
         help="e.g. 1,2,4,8 (default: 1, 2, 4, ..., all)",
     )
     args = parser.parse_args(argv)
+    for case in args.cases:
+        if ":" not in case:
+            parser.error(
+                f"a case is mesh:n, e.g. hex8:20, not {case!r} (--threads 1,2,4)"
+            )
 
     cpus = os.cpu_count() or 1
     threads = args.threads or counts(cpus)
