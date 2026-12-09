@@ -8,7 +8,6 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 - The default of `threads` is `"auto"` (#11): one thread for a factor `L` with less than 40 million values (80 million in single precision), all threads for a larger one. faer runs the dense kernels of the supernodes on the threads, which pay off only for large models (`benchmarks/threads.py`, the workflow `benchmark`). It was `threads=1`.
-
 - `_core.Solver.solve()` returns the relative residual as a fourth value: `x, backward_error, steps, residual` (#7).
 
 ### Added
