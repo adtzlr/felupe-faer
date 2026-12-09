@@ -34,7 +34,7 @@ jobs:
       - name: Threads
         shell: bash
         env:
-          CASES: ${{ inputs.cases || 'hex8:20 hex8:30 hex8:40 tet10:20' }}
+          CASES: ${{ inputs.cases || 'hex8:20 hex8:24 hex8:27 hex8:30 hex8:40 tet10:20' }}
         run: |
           cd benchmarks
           for precision in "" "--single"; do

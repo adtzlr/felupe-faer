@@ -95,7 +95,7 @@ def main(argv=None):
             times.append(factorize)
             solves.append(solve)
         cells = " | ".join(
-            f"{f:.3f} s" + ("" if i == 0 else f" ({times[0] / f:.1f}×)")
+            f"{f:.3f} s" + ("" if i == 0 else f" ({times[0] / f:.1f}x)")
             for i, f in enumerate(times)
         )
         print(

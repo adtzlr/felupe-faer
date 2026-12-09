@@ -45,10 +45,14 @@ class FaerSolver:
         :eq:`faer-backward-error`. If None (default), the square root of the machine
         epsilon of the lowest precision of the matrix and the right-hand side is used,
         e.g. about 1.5e-8 for double precision.
-    threads : int or None, optional
-        The number of threads of the factorization. Default is 1. None uses all
-        threads of the global rayon pool (see the environment variable
-        ``RAYON_NUM_THREADS``). Always single-threaded in WebAssembly (Pyodide).
+    threads : int or None or str, optional
+        The number of threads of the numeric factorization and of the solve. None uses
+        all threads of the global rayon pool (see the environment variable
+        ``RAYON_NUM_THREADS``). ``"auto"`` (default) uses one thread for a factor
+        :math:`L` with less than ``AUTO_THREADS`` (40 million) values and all threads
+        for a larger one: the threads run the dense kernels of the supernodes, which pay
+        off only for the large supernodes of large models. The analysis is always
+        single-threaded, and so is everything in WebAssembly (Pyodide).
     perturbation : float or None, optional
         The relative perturbation of tiny pivots of the :math:`LDL^T` decomposition
         (static pivoting). If None (default), the square root of the machine epsilon
@@ -129,7 +133,7 @@ class FaerSolver:
         pfactor=100,
         refine=10,
         tol=None,
-        threads=1,
+        threads="auto",
         perturbation=None,
         singular="nan",
     ):
@@ -139,6 +143,8 @@ class FaerSolver:
                 raise ValueError("dtype must be None, numpy.float32 or numpy.float64.")
         if symmetric not in (None, True, False):
             raise ValueError("symmetric must be None, True or False.")
+        if not (threads is None or threads == "auto" or (isinstance(threads, int) and threads >= 1)):
+            raise ValueError('threads must be a positive integer, None or "auto".')
         if singular not in ("nan", "warn", "raise"):
             raise ValueError('singular must be "nan", "warn" or "raise".')
 
@@ -249,9 +255,12 @@ class FaerSolver:
                 ordering=ordering,
                 perm=perm,
                 pfactor=self.pfactor,
-                threads=0 if self.threads is None else self.threads,
+                threads={None: 0, "auto": 1}.get(self.threads, self.threads),
             )
             self.info["analyze"] += time.perf_counter() - t0
+
+            if self.threads == "auto":
+                solver.threads = self._auto_threads(solver, A)
 
             if self.perturbation is not None:
                 solver.perturbation = self.perturbation
@@ -259,6 +268,20 @@ class FaerSolver:
             self._solvers[key] = solver
 
         return self._solvers[key]
+
+    def _auto_threads(self, solver, A):
+        """The threads of ``threads="auto"`` for a solver: all (0) for a factor with at
+        least ``AUTO_THREADS`` values, else one. LU has no size of its factor before
+        the numeric factorization: it takes the threads of a symmetric decomposition of
+        the pattern, else its factor is estimated by ten times the entries of A."""
+
+        values = solver.factor_nnz
+
+        if solver.kind == "lu":
+            symmetric = [s for (kind, _), s in self._solvers.items() if kind != "lu"]
+            values = symmetric[0].factor_nnz if symmetric else 10 * A.nnz
+
+        return 0 if values >= AUTO_THREADS else 1
 
     def _solve_sparse(self, A, b):
         "Solve a linear equation system with a sparse matrix."
@@ -359,6 +382,7 @@ class FaerSolver:
             self.info.update(
                 kind=kind,
                 dtype="float32" if single else "float64",
+                threads=solver.threads,
                 factorize=t1 - t0,
                 solve=time.perf_counter() - t1,
                 backward_error=float(error),
@@ -440,6 +464,10 @@ class FaerSolver:
 
 
 _solvers = {}
+
+# the number of values of the factor L from which threads="auto" uses all threads, see
+# benchmarks/threads.py: the threads pay off only for the large supernodes of large models
+AUTO_THREADS = 40_000_000
 
 # the maximum number of entries of the union of the analyzed pattern and the pattern
 # of a matrix, relative to the entries of the matrix, see FaerSolver._update_pattern()

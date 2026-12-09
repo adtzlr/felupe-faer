@@ -132,6 +132,18 @@ impl PySolver {
         self.inner.perturbed_pivots()
     }
 
+    /// The threads of the numeric factorization and of the solve (1: sequential, 0: all
+    /// threads of the global rayon pool). The analysis stays when they are changed.
+    #[getter]
+    fn get_threads(&self) -> usize {
+        self.inner.threads()
+    }
+
+    #[setter]
+    fn set_threads(&mut self, threads: usize) {
+        self.inner.set_threads(threads);
+    }
+
     /// The relative perturbation of tiny pivots of the LDLT (default: sqrt(eps)).
     #[getter]
     fn get_perturbation(&self) -> f64 {
