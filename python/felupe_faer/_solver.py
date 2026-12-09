@@ -1,0 +1,360 @@
+import time
+import warnings
+
+import numpy as np
+from scipy.sparse import issparse
+from scipy.sparse.linalg import MatrixRankWarning
+
+from ._core import Solver
+
+__all__ = ["FaerSolver", "spsolve"]
+
+
+class FaerSolver:
+    r"""A sparse direct solver function ``x = solver(A, b)`` based on the supernodal
+    factorizations of `faer <https://github.com/sarah-quinones/faer-rs>`_, with
+    defaults for the linear equation systems of the finite element method.
+
+    Parameters
+    ----------
+    symmetric : bool or None, optional
+        None (default): the matrix is factorized by a symmetric :math:`LDL^T`
+        decomposition first (of the lower triangle). If the backward error of the
+        solution is above the tolerance, e.g. for non-symmetric values of follower
+        loads or frictional contact, it falls back to the :math:`LU` decomposition.
+        True: only the :math:`LDL^T` decomposition. False: only the :math:`LU`
+        decomposition.
+    dtype : numpy.dtype or None, optional
+        The precision of the factorization, ``numpy.float32`` or ``numpy.float64``.
+        If None (default), the precision of the matrix is used. The solution is always
+        refined in double precision. If a factorization in single precision does not
+        reach the tolerance, the solver switches to double precision.
+    ordering : str or array_like, optional
+        The fill-reducing ordering of the symmetric decompositions: ``"metis"``
+        (default, nested dissection), ``"amd"`` (approximate minimum degree),
+        ``"natural"`` or a permutation of the rows (new -> old). The :math:`LU`
+        decomposition always uses COLAMD.
+    pfactor : int, optional
+        METIS orders the vertices with a degree above ``0.1 * pfactor`` times the
+        average degree last, e.g. the center points of multi-point constraints.
+        Default is 100. With 0, no vertices are ordered last.
+    refine : int, optional
+        The maximum number of steps of iterative refinement. Default is 10.
+    tol : float or None, optional
+        The tolerance of the normwise backward error, see Eq.
+        :eq:`faer-backward-error`. If None (default), the square root of the machine
+        epsilon of the lowest precision of the matrix and the right-hand side is used,
+        e.g. about 1.5e-8 for double precision.
+    threads : int or None, optional
+        The number of threads of the factorization. Default is 1. None uses all
+        threads of the global rayon pool (see the environment variable
+        ``RAYON_NUM_THREADS``). Always single-threaded in WebAssembly (Pyodide).
+    perturbation : float or None, optional
+        The relative perturbation of tiny pivots of the :math:`LDL^T` decomposition
+        (static pivoting). If None (default), the square root of the machine epsilon
+        of the factorization.
+
+    Notes
+    -----
+    The ordering and the symbolic factorization are kept as long as the sparsity
+    pattern of the matrix does not change, i.e. only the numeric factorization runs
+    again for new values, e.g. in the Newton-Raphson iterations. The normwise backward
+    error of a solution is
+
+    ..  math::
+        :label: faer-backward-error
+
+        \eta = \frac{
+            \| \boldsymbol{b} - \boldsymbol{A}\ \boldsymbol{x} \|_\infty
+        }{
+            \| \boldsymbol{A} \|_\infty\ \| \boldsymbol{x} \|_\infty
+            + \| \boldsymbol{b} \|_\infty
+        }
+
+    The attribute ``info`` holds the timings and the backward error of the last call.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> from scipy.sparse import diags_array
+    >>> import felupe_faer
+    >>>
+    >>> A = diags_array([-1.0, 2.0, -1.0], offsets=[-1, 0, 1], shape=(5, 5)).tocsc()
+    >>> b = np.ones(5)
+    >>> solver = felupe_faer.FaerSolver()
+    >>> solver(A, b)
+    array([2.5, 4. , 4.5, 4. , 2.5])
+    """
+
+    def __init__(
+        self,
+        symmetric=None,
+        dtype=None,
+        ordering="metis",
+        pfactor=100,
+        refine=10,
+        tol=None,
+        threads=1,
+        perturbation=None,
+    ):
+        if dtype is not None:
+            dtype = np.dtype(dtype)
+            if dtype not in (np.float32, np.float64):
+                raise ValueError("dtype must be None, numpy.float32 or numpy.float64.")
+        if symmetric not in (None, True, False):
+            raise ValueError("symmetric must be None, True or False.")
+
+        self.symmetric = symmetric
+        self.dtype = dtype
+        self.ordering = ordering
+        self.pfactor = pfactor
+        self.refine = refine
+        self.tol = tol
+        self.threads = threads
+        self.perturbation = perturbation
+
+        self._pattern = None
+        self._solvers = {}
+        self._kinds = []
+        self._single = False
+        self.info = {}
+
+    def __repr__(self):
+        ordering = self.ordering if isinstance(self.ordering, str) else "<permutation>"
+        dtype = None if self.dtype is None else self.dtype.name
+        return (
+            f"FaerSolver(symmetric={self.symmetric!r}, dtype={dtype}, "
+            f"ordering={ordering!r}, refine={self.refine!r}, tol={self.tol!r})"
+        )
+
+    def _tolerance(self, A, b):
+        "Return the tolerance of the backward error."
+
+        if self.tol is not None:
+            return self.tol
+
+        dtypes = [d for d in [A.dtype, b.dtype] if np.issubdtype(d, np.inexact)]
+        eps = max([np.finfo(d).eps for d in dtypes], default=np.finfo(float).eps)
+
+        return float(np.sqrt(eps))
+
+    def _update_pattern(self, A):
+        "Reset the analysis if the sparsity pattern has changed."
+
+        pattern = self._pattern
+        same = (
+            pattern is not None
+            and pattern[0] == A.shape
+            and np.array_equal(pattern[1], A.indptr)
+            and np.array_equal(pattern[2], A.indices)
+        )
+
+        if not same:
+            self._pattern = (A.shape, A.indptr.copy(), A.indices.copy())
+            self._solvers = {}
+            self._kinds = {None: ["ldlt", "lu"], True: ["ldlt"], False: ["lu"]}[
+                self.symmetric
+            ]
+            dtype = A.dtype if self.dtype is None else self.dtype
+            self._single = dtype == np.float32
+
+    def _solver(self, A, kind, single):
+        "Return the solver (analysis) of a kind and precision for the pattern."
+
+        key = (kind, single)
+
+        if key not in self._solvers:
+            perm = None
+            ordering = self.ordering
+
+            if not isinstance(ordering, str):
+                perm = np.asarray(ordering, dtype=np.int64)
+                ordering = "custom"
+
+                if len(perm) != A.shape[0]:
+                    raise ValueError("The ordering does not match the matrix.")
+
+            t0 = time.perf_counter()
+            solver = Solver(
+                A.indptr.astype(np.int64, copy=False),
+                A.indices.astype(np.int64, copy=False),
+                A.shape[0],
+                kind=kind,
+                single=single,
+                ordering=ordering,
+                perm=perm,
+                pfactor=self.pfactor,
+                threads=0 if self.threads is None else self.threads,
+            )
+            self.info["analyze"] = time.perf_counter() - t0
+
+            if self.perturbation is not None:
+                solver.perturbation = self.perturbation
+
+            self._solvers[key] = solver
+
+        return self._solvers[key]
+
+    def _solve_sparse(self, A, b):
+        "Solve a linear equation system with a sparse matrix."
+
+        A = A.tocsc()
+        A.sum_duplicates()  # canonical format (sorted indices, no duplicates)
+
+        if A.shape[0] != A.shape[1]:
+            raise ValueError("The matrix must be square.")
+
+        self._update_pattern(A)
+        tol = self._tolerance(A, b)
+        dtype = np.result_type(A.dtype, b.dtype, np.float32)
+
+        data = A.data.astype(np.float64, copy=False)
+        B = np.asfortranarray(b.reshape(len(b), -1), dtype=np.float64)
+
+        while True:
+            kind, single = self._kinds[0], self._single
+            solver = self._solver(A, kind, single)
+
+            try:
+                t0 = time.perf_counter()
+                solver.factorize(data)
+                t1 = time.perf_counter()
+
+                X = np.empty_like(B, order="F")
+                errors = np.zeros(B.shape[1])
+                steps = 0
+
+                for j in range(B.shape[1]):
+                    X[:, j], errors[j], s = solver.solve(B[:, j], self.refine, tol)
+                    steps = max(steps, s)
+
+                error = errors.max(initial=0.0)
+                self.info.update(
+                    kind=kind,
+                    dtype="float32" if single else "float64",
+                    factorize=t1 - t0,
+                    solve=time.perf_counter() - t1,
+                    backward_error=float(error),
+                    refinement_steps=steps,
+                )
+
+            except RuntimeError as exception:
+                self.info["error"] = str(exception)
+                error = np.inf
+
+            if error <= tol:
+                return X.reshape(b.shape).astype(dtype, copy=False)
+
+            # the fallbacks (sticky for the pattern): double precision, then LU
+            if self._single:
+                self._single = False
+
+            elif len(self._kinds) > 1:
+                self._kinds = self._kinds[1:]
+
+            else:
+                if np.isfinite(error):
+                    warnings.warn(
+                        f"The backward error {error:.1e} of the solution exceeds the "
+                        f"tolerance {tol:.1e}.",
+                        stacklevel=3,
+                    )
+                    return X.reshape(b.shape).astype(dtype, copy=False)
+
+                warnings.warn("Matrix is exactly singular", MatrixRankWarning, stacklevel=3)
+                return np.full(b.shape, np.nan, dtype=dtype)
+
+    def __call__(self, A, b):
+        """Solve the linear equation system ``A x = b``.
+
+        Parameters
+        ----------
+        A : scipy.sparse.sparray or scipy.sparse.spmatrix or ndarray
+            The square matrix of the linear equation system.
+        b : ndarray or scipy.sparse.sparray or scipy.sparse.spmatrix
+            The right-hand side(s) with the shape ``(n,)``, ``(n, 1)`` or ``(n, m)``.
+
+        Returns
+        -------
+        ndarray
+            The solution with the shape ``(n,)`` for a single right-hand side or
+            ``(n, m)`` for multiple right-hand sides.
+        """
+
+        if issparse(b):
+            b = b.toarray()
+
+        b = np.asarray(b)
+
+        if not issparse(A):
+            x = np.linalg.solve(A, b)
+
+        else:
+            x = self._solve_sparse(A, b)
+
+        # a single right-hand side returns a 1d-array, like scipy.sparse.linalg.spsolve
+        if b.ndim == 2 and b.shape[1] == 1:
+            x = x.ravel()
+
+        return x
+
+
+_solvers = {}
+
+
+def spsolve(A, b, **kwargs):
+    r"""Solve the sparse linear equation system ``A x = b``, a replacement of
+    :func:`scipy.sparse.linalg.spsolve` with defaults for the finite element method.
+
+    Parameters
+    ----------
+    A : scipy.sparse.sparray or scipy.sparse.spmatrix
+        The square sparse matrix.
+    b : ndarray or scipy.sparse.sparray or scipy.sparse.spmatrix
+        The right-hand side(s) with the shape ``(n,)``, ``(n, 1)`` or ``(n, m)``.
+    **kwargs : dict, optional
+        Optional keyword arguments of :class:`FaerSolver`.
+
+    Returns
+    -------
+    ndarray
+        The solution with the shape ``(n,)`` for a single right-hand side or
+        ``(n, m)`` for multiple right-hand sides.
+
+    Notes
+    -----
+    The matrix is factorized by a symmetric :math:`LDL^T` decomposition with a nested
+    dissection ordering by METIS. If the backward error is too large, it falls back to
+    the :math:`LU` decomposition. The precision of the factorization follows the matrix
+    (float32 or float64), the solution is refined in double precision.
+
+    The analysis of the sparsity pattern is cached by a module-level
+    :class:`FaerSolver` for each set of keyword arguments, i.e. repeated calls with
+    matrices of the same pattern (e.g. in Newton-Raphson iterations) only factorize
+    the values. This cache is not thread-safe; use one :class:`FaerSolver` per thread.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> from scipy.sparse import diags_array
+    >>> import felupe_faer
+    >>>
+    >>> A = diags_array([-1.0, 2.0, -1.0], offsets=[-1, 0, 1], shape=(5, 5))
+    >>> felupe_faer.spsolve(A, np.ones(5))
+    array([2.5, 4. , 4.5, 4. , 2.5])
+    """
+
+    key = tuple(sorted((k, _hashable(v)) for k, v in kwargs.items()))
+
+    if key not in _solvers:
+        _solvers[key] = FaerSolver(**kwargs)
+
+    return _solvers[key](A, b)
+
+
+def _hashable(value):
+    if isinstance(value, (list, tuple, np.ndarray)):
+        return ("array", np.asarray(value).tobytes())
+    if isinstance(value, type) or isinstance(value, np.dtype):
+        return np.dtype(value).name
+    return value

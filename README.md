@@ -1,1 +1,101 @@
 # felupe-faer
+
+A sparse direct solver for [FElupe](https://github.com/adtzlr/felupe), based on the
+supernodal factorizations of [faer](https://github.com/sarah-quinones/faer-rs). It
+provides `felupe_faer.spsolve(A, b)` as a replacement for
+`scipy.sparse.linalg.spsolve(A, b)`, with defaults for the linear equation systems of
+the finite element method. It runs on the desktop and, as a WebAssembly wheel, in
+Pyodide (e.g. for felupe-studio).
+
+> [!NOTE]
+> This is an early prototype. The API may still change.
+
+## Installation
+
+```bash
+pip install felupe-faer
+```
+
+The package depends only on NumPy and SciPy, not on FElupe. Wheels are built with
+maturin for Linux, macOS and Windows (Python ≥ 3.11, `abi3`). The Rust sources include
+faer and METIS (vendored, no system libraries).
+
+## Usage
+
+```python
+import felupe_faer as ff
+
+x = ff.spsolve(A, b)                  # like scipy.sparse.linalg.spsolve(A, b)
+
+solver = ff.FaerSolver(ordering="metis", dtype=None, symmetric=None)
+x = solver(A, b)                      # a solver function, e.g. for FElupe
+```
+
+In FElupe, pass the solver to a job (or `newtonraphson()`):
+
+```python
+import felupe as fem
+import felupe_faer as ff
+
+job = fem.Job(steps=[step])
+job.evaluate(solver=ff.FaerSolver())  # or solver=ff.spsolve
+```
+
+### Defaults
+
+| Parameter | Default | |
+|---|---|---|
+| `symmetric` | `None` | Factorize by a symmetric `LDLᵀ` decomposition first. If the backward error is above the tolerance (non-symmetric values, e.g. of follower loads or frictional contact), fall back to `LU`. `True`: only `LDLᵀ`, `False`: only `LU`. |
+| `dtype` | `None` | The precision of the factorization follows the matrix (`float32` or `float64`). `dtype=numpy.float32` with a `float64` matrix gives a mixed-precision solve: the factorization is in single precision, about twice as fast with half the memory, and the solution is refined in double precision. If single precision does not reach the tolerance, the solver switches to double precision. |
+| `ordering` | `"metis"` | Nested dissection by METIS. Vertices of a very high degree, e.g. the center points of multi-point constraints, are ordered last (`pfactor=100`). Alternatives are `"amd"`, `"natural"` or a custom permutation. |
+| `refine`, `tol` | `10`, `None` | Iterative refinement in double precision until the normwise backward error is below the tolerance. By default, the tolerance is the square root of the machine epsilon of the lowest precision of `A` and `b`, as in FElupe's `SuperLUSolver`. |
+| `threads` | `1` | The threads of the factorization (`None`: all). Always single-threaded in Pyodide. |
+
+The ordering and the symbolic factorization are kept as long as the sparsity pattern
+of the matrix does not change, i.e. over all Newton-Raphson iterations and substeps.
+For new values, only the numeric factorization runs again. `spsolve()` caches its
+solvers at the module level for this, and is therefore not thread-safe. Use one
+`FaerSolver` per thread instead.
+
+Tiny pivots of the `LDLᵀ` decomposition are perturbed (static pivoting, as in PARDISO)
+and corrected by the iterative refinement. This also solves saddle-point problems with
+a zero diagonal block, e.g. of mixed-field formulations. A side effect: a singular
+matrix, e.g. with missing boundary conditions, leads to a large solution of a nearby
+matrix instead of NaN-values.
+
+## Benchmarks
+
+The matrices are the reduced tangent stiffness matrices `K[dof1][:, dof1]` of FElupe
+(NeoHooke, deformed state). Times are in seconds, on one thread of an x86-64 CPU. For
+felupe-faer, they include the analysis (ordering, symbolic factorization), which runs
+once per sparsity pattern. SuperLU is FElupe's default `SuperLUSolver` (FElupe 12.3).
+All solutions reach a backward error of at most 1.5e-8.
+
+| model | n | SuperLU | faer AMD | faer METIS | faer METIS f32 |
+|---|---|---|---|---|---|
+| hex8 12³ | 4 344 | 0.088 | 0.033 | 0.032 | 0.028 |
+| hex8 18³ | 15 588 | 1.73 | 0.42 | 0.27 | 0.19 |
+| quad4 200² | 79 201 | 0.90 | 0.22 | 0.42¹ | 0.39¹ |
+| hex20 13³ | 22 007 | 9.05 | 1.66 | 0.79 | 0.62 |
+| hex8 25³ | 43 175 | 16.1 | 2.84 | 1.55 | 0.91 |
+| tet10 13³ | 43 175 | 23.0 | 3.05 | 1.58 | 1.01 |
+
+¹ The METIS ordering itself takes 0.3 s here. With the analysis cached, the numeric
+factorization takes 0.13 s (METIS) instead of 0.14 s (AMD).
+
+For comparison, PyPardiso (MKL, symmetric indefinite, one thread) took 1.80 s for the
+hex8 25³ model and 2.19 s for the tet10 13³ model on the same machine.
+
+Reproduce with `python benchmarks/benchmark.py hex8:18 hex20:13 tet10:13`.
+
+## Development
+
+```bash
+pip install maturin pytest felupe
+maturin develop --release
+pytest tests
+```
+
+## License
+
+MIT. faer is MIT-licensed, METIS is Apache-2.0-licensed.
