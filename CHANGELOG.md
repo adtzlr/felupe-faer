@@ -4,19 +4,22 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-09
+
 ### Changed
 - The default of `threads` is `"auto"` (#11): one thread for a factor `L` with less than 40 million values (80 million in single precision), all threads for a larger one. faer runs the dense kernels of the supernodes on the threads, which pay off only for large models (`benchmarks/threads.py`, the workflow `benchmark`). It was `threads=1`.
+- `_core.Solver.solve()` returns the relative residual as a fourth value: `x, backward_error, steps, residual` (#7).
 
 ### Added
-- Wheels for Windows on ARM64 (`win_arm64`).
-- The installation in Termux (Android) from the source distribution, in the README.
-- `_core.Solver.threads` changes the threads after the analysis. `solver.info["threads"]` has the threads of the last factorization (0: all).
 - Detect singular matrices of the `LDLᵀ` decomposition with static pivoting (#7): the solver counts the perturbed pivots, and with perturbed pivots, the iterative refinement continues until the relative residual `‖b − A x‖ / ‖b‖` is below the tolerance. If it stays above the square root of the tolerance, the matrix is singular, e.g. of a model without enough boundary conditions: `FaerSolver(singular="nan")` (default) returns NaN-values with a `MatrixRankWarning`, `"warn"` the solution of the perturbed matrix with the warning, `"raise"` raises a `numpy.linalg.LinAlgError`. `solver.info` has `perturbed_pivots`, `residual` and `singular`.
-- `_core.Solver.perturbed_pivots`, and `_core.Solver.solve()` returns the relative residual, too.
 - Before a matrix is considered as singular, a factorization in single precision is repeated in double precision, and `LU` confirms it (with `symmetric=None`): a nonsingular, ill-conditioned matrix is solved by `LU`, which is used for the pattern from now on (#10). The static pivoting of a saddle point problem (e.g. u-p-J) in single precision perturbs far more pivots, so a model in single precision was considered as singular.
-- `benchmarks/indefinite.py`: `LDLᵀ`, `LBLᵀ` and `LU` for saddle point problems and buckling (#10). `LBLᵀ` is not used as a fallback: it pivots only inside the supernodes, is slower than `LU` and fails for Lagrange multipliers.
+- `_core.Solver.perturbed_pivots`, the number of perturbed pivots of the last factorization.
 - Changing sparsity patterns, e.g. of contact (#8): a pattern which is a subset of the analyzed pattern re-uses the analysis (its values are scattered into the analyzed pattern), a pattern with new entries is analyzed together with the analyzed one (their union, up to 1.5 times the entries of the matrix). Contact jobs of FElupe and felupe-contact need 6-15 instead of 19-59 analyses, the solver is 16-36 % faster. `solver.info["pattern"]` is `"same"`, `"subset"`, `"union"` or `"new"`, and `info["analyze"]` the time of the analysis of the call (0 without one).
 - `_core.pattern_positions()` and `_core.pattern_union()` of patterns in the CSC format (linear merges in Rust).
+- `_core.Solver.threads` changes the threads after the analysis. `solver.info["threads"]` has the threads of the last factorization (0: all).
+- Wheels for Windows on ARM64 (`win_arm64`).
+- The installation in Termux (Android) from the source distribution, in the README.
+- `benchmarks/indefinite.py`: `LDLᵀ`, `LBLᵀ` and `LU` for saddle point problems and buckling (#10). `LBLᵀ` is not used as a fallback: it pivots only inside the supernodes, is slower than `LU` and fails for Lagrange multipliers.
 
 ## [0.1.1] - 2026-12-09
 
@@ -35,6 +38,7 @@ All notable changes to this project will be documented in this file.
 - The low-level class `felupe_faer._core.Solver` (PyO3) with the phases analysis, factorization and solve.
 - A Pyodide (WebAssembly) wheel, compiled with WebAssembly SIMD (`simd128`), and the flag `felupe_faer._core.simd128`.
 
-[Unreleased]: https://github.com/adtzlr/felupe-faer/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/adtzlr/felupe-faer/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/adtzlr/felupe-faer/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/adtzlr/felupe-faer/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/adtzlr/felupe-faer/releases/tag/v0.1.0
