@@ -22,6 +22,11 @@ numpy = "0.30"
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 faer = { version = "0.24", default-features = false, features = ["std", "sparse-linalg", "rayon"] }
 
+# WebAssembly: the simd128 kernels of gemm (the dense kernels of faer) are disabled by
+# default, even if the target feature simd128 is enabled
+[target.'cfg(target_family = "wasm")'.dependencies]
+gemm-common = { version = "0.19", default-features = false, features = ["wasm-simd128-enable"] }
+
 [profile.release]
 opt-level = 3
 lto = "fat"

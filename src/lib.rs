@@ -135,11 +135,22 @@ impl PySolver {
     }
 }
 
+#[cfg(target_family = "wasm")]
+fn simd128() -> bool {
+    cfg!(target_feature = "simd128") && gemm_common::get_wasm_simd128()
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn simd128() -> bool {
+    false
+}
+
 #[pymodule]
 fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PySolver>()?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
-    // true if the extension was compiled for WebAssembly with SIMD (simd128)
-    m.add("simd128", cfg!(target_feature = "simd128"))?;
+    // true if the extension was compiled for WebAssembly with SIMD (simd128) and the
+    // dense kernels of gemm use it
+    m.add("simd128", simd128())?;
     Ok(())
 }

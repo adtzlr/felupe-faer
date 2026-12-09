@@ -280,6 +280,7 @@ version = "0.1.0"
 dependencies = [
  "dyn-stack",
  "faer",
+ "gemm-common",
  "metis-sys",
  "numpy",
  "pyo3",
