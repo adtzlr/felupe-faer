@@ -31,6 +31,21 @@ For Pyodide, the wheel is built with `pyodide build` for `wasm32-unknown-emscrip
 with WebAssembly SIMD (`simd128`), which is supported by all current browsers and Node.
 `felupe_faer._core.simd128` shows whether the extension was compiled with SIMD.
 
+### Termux (Android)
+
+There are no wheels for Termux. pip may pick the `manylinux` wheel for aarch64, which
+fails to import (`dlopen failed: cannot locate symbol "PyBool_Type"`): on Android, an
+extension module has to link to `libpython`. Build it from the source distribution
+instead, with NumPy and SciPy of Termux, Rust and Clang (for METIS):
+
+```bash
+pkg install python python-numpy python-scipy rust clang
+RUSTFLAGS="-C link-arg=-L$PREFIX/lib -C link-arg=-lpython3.14" \
+  pip install --no-binary felupe-faer --no-cache-dir felupe-faer
+```
+
+Replace `3.14` with the version of the Python of Termux.
+
 ## Usage
 
 ```python
