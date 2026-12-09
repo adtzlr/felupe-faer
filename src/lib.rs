@@ -71,8 +71,8 @@ impl PySolver {
             .map_err(pyo3::exceptions::PyRuntimeError::new_err)
     }
 
-    /// Solve ``A x = b``. Returns the solution, the normwise backward error and the
-    /// number of refinement steps.
+    /// Solve ``A x = b``. Returns the solution, the normwise backward error, the
+    /// number of refinement steps and the relative residual ``|b - A x| / |b|``.
     #[pyo3(signature = (b, max_refinement = 10, tol = 0.0))]
     fn solve<'py>(
         &mut self,
@@ -80,7 +80,7 @@ impl PySolver {
         b: PyReadonlyArray1<'py, f64>,
         max_refinement: usize,
         tol: f64,
-    ) -> PyResult<(Bound<'py, PyArray1<f64>>, f64, usize)> {
+    ) -> PyResult<(Bound<'py, PyArray1<f64>>, f64, usize, f64)> {
         let b = b.as_slice()?;
         let inner = &mut self.inner;
         let (x, info) = py
@@ -90,6 +90,7 @@ impl PySolver {
             x.into_pyarray(py),
             info.backward_error,
             info.refinement_steps,
+            info.residual,
         ))
     }
 
@@ -121,6 +122,13 @@ impl PySolver {
     #[getter]
     fn single(&self) -> bool {
         self.inner.is_single_precision()
+    }
+
+    /// The number of perturbed pivots of the last factorization (static pivoting of
+    /// the LDLT; 0 for the other kinds).
+    #[getter]
+    fn perturbed_pivots(&self) -> usize {
+        self.inner.perturbed_pivots()
     }
 
     /// The relative perturbation of tiny pivots of the LDLT (default: sqrt(eps)).

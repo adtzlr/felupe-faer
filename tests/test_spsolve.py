@@ -167,10 +167,68 @@ def test_singular():
         x = ff.FaerSolver(symmetric=False)(A, b)
     assert np.isnan(x).all()
 
-    # LDLT: the zero pivot is perturbed (static pivoting), i.e. a
-    # singular matrix results in a large solution of a nearby matrix
-    x = ff.FaerSolver(symmetric=True)(A, b)
+    # LDLT: the zero pivot is perturbed (static pivoting), and the residual of the
+    # solution of the nearby matrix remains -> NaN-values and a warning, too
+    solver = ff.FaerSolver(symmetric=True)
+    with pytest.warns(MatrixRankWarning, match="1 pivot"):
+        x = solver(A, b)
+    assert np.isnan(x).all()
+    assert solver.info["perturbed_pivots"] == 1
+    assert solver.info["singular"]
+    assert solver.info["residual"] > 0.1
+    # the backward error of the large solution is small
+    assert solver.info["backward_error"] < 1e-8
+
+    # the solution of the perturbed matrix with the warning, or an exception
+    with pytest.warns(MatrixRankWarning):
+        x = ff.FaerSolver(symmetric=True, singular="warn")(A, b)
     assert np.abs(x).max() > 1e6
+    with pytest.raises(np.linalg.LinAlgError, match="Matrix is singular"):
+        ff.FaerSolver(symmetric=True, singular="raise")(A, b)
+    with pytest.raises(ValueError, match="singular must be"):
+        ff.FaerSolver(singular="ignore")
+
+
+def test_singular_spd_part():
+    "A Laplacian with a free (Neumann) boundary: singular with a one-dimensional null space."
+    n = 30
+    T = diags_array([-1.0, 2.0, -1.0], offsets=[-1, 0, 1], shape=(n, n)).tolil()
+    T[0, 0] = T[-1, -1] = 1.0
+    A = T.tocsc()
+    rng = np.random.default_rng(0)
+    b = rng.standard_normal(n)
+    for dtype in [None, np.float32]:
+        solver = ff.FaerSolver(dtype=dtype)
+        with pytest.warns(MatrixRankWarning, match="1 pivot"):
+            x = solver(A, b)
+        assert np.isnan(x).all()
+        assert solver.info["kind"] == "ldlt"
+    # a right-hand side in the range of the matrix (no net force): the solution is
+    # one of many, with a small residual -> no warning
+    b -= b.mean()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        x = solver(A, b)
+    check(A, x, b)
+    assert not solver.info["singular"]
+
+
+def test_nonsingular_with_perturbed_pivots():
+    "A zero pivot of a nonsingular matrix is perturbed and recovered by the refinement."
+    A = csr_matrix(np.array([[0.0, 1.0], [1.0, 0.0]]))
+    b = np.array([1.0, 2.0])
+    solver = ff.FaerSolver(symmetric=True, ordering="natural")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        x = solver(A, b)
+    np.testing.assert_allclose(x, [2.0, 1.0])
+    assert solver.info["perturbed_pivots"] == 1
+    assert not solver.info["singular"]
+    # no perturbed pivots of a positive definite matrix
+    solver = ff.FaerSolver()
+    solver(laplace(10), np.ones(100))
+    assert solver.info["perturbed_pivots"] == 0
+    assert solver.info["residual"] < 1e-12
 
 
 def test_dense_row():
@@ -203,7 +261,7 @@ def test_core(kind):
     solver = Solver(A.indptr.astype(np.int64), A.indices.astype(np.int64), A.shape[0], kind=kind)
     assert solver.kind == kind and solver.n == A.shape[0] and solver.nnz == A.nnz
     solver.factorize(A.data)
-    x, error, steps = solver.solve(b, 10, 1e-14)
+    x, error, _, _ = solver.solve(b, 10, 1e-14)
     assert error < 1e-14
     check(A, x, b)
 
