@@ -32,7 +32,10 @@ jobs:
         with:
           target: ${{ matrix.platform.target }}
           args: --release --out dist
-          manylinux: auto
+          manylinux: "2_28"
+          # GKlib (METIS) defines _XOPEN_SOURCE without a value, which hides
+          # siginfo_t in the headers of older glibc versions
+          docker-options: -e CFLAGS=-D_GNU_SOURCE
       - uses: actions/upload-artifact@v4
         with:
           name: wheels-${{ matrix.platform.os }}-${{ matrix.platform.target }}

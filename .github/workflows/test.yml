@@ -26,8 +26,8 @@ jobs:
         run: pip install .[test]
       - name: Test
         run: pytest -v tests
-      - name: Doctests
-        run: pytest --doctest-modules python/felupe_faer
+      - name: Doctests (of the installed package)
+        run: pytest --doctest-modules --pyargs felupe_faer
 
   rust:
     runs-on: ubuntu-latest
