@@ -115,7 +115,7 @@ jobs:
 
   publish:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [wheels, sdist]
+    needs: [wheels, sdist, pyodide]
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
@@ -126,6 +126,31 @@ jobs:
           pattern: wheels-*
           merge-multiple: true
           path: dist
-      - name: Remove the Pyodide wheel (not supported by PyPI)
-        run: rm -f dist/*pyodide*.whl dist/*emscripten*.whl
+      # includes the Pyodide wheel (pyemscripten platform tag, PEP 783)
       - uses: pypa/gh-action-pypi-publish@release/v1
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: wheels-*
+          merge-multiple: true
+          path: dist
+      - name: Create the GitHub release with the notes of the changelog
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          awk -v v="${TAG#v}" '
+            /^## \[/ { if (found) exit; if (index($0, "[" v "]")) { found = 1; next } }
+            /^\[[^]]*\]: http/ { next }
+            found
+          ' CHANGELOG.md > notes.md
+          test -s notes.md
+          gh release create "$TAG" dist/* --title "$TAG" --notes-file notes.md
