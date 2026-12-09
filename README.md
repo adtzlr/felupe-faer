@@ -192,7 +192,8 @@ relative to one thread:
 | tet10:20 | 168 909 | 223 M | 1.3–1.7× | 1.2–1.5× |
 
 The runners are virtual machines with 4 threads, probably on 2 cores. On a desktop
-with more cores, measure with `python benchmarks/threads.py hex8:30 hex8:40 hex8:50`.
+with more cores, measure with `python benchmarks/threads.py hex8:30 hex8:40 hex8:50` (other numbers of
+threads e.g. with `--threads 1,2,4,8,16`).
 
 ### In Pyodide
 

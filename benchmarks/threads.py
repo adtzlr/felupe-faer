@@ -2,7 +2,7 @@
 sparsity pattern, single-threaded), of the numeric factorization and of the solve with
 1, 2, 4, ... threads, for the matrices of ``benchmark.py``.
 
-    python benchmarks/threads.py [--single] [--repeat 3] hex8:20 hex8:30 hex8:40 tet10:20
+    python benchmarks/threads.py [--single] [--repeat 3] [--threads 1,2,4,8] hex8:20 hex8:30
 
 faer factorizes the supernodes one after another and runs the dense kernels of a
 supernode on the threads, so the threads pay off for the large supernodes of large 3D
@@ -58,7 +58,9 @@ def main(argv=None):
     parser.add_argument("--single", action="store_true", help="factorize in float32")
     parser.add_argument("--repeat", type=int, default=3)
     parser.add_argument(
-        "--threads", type=int, nargs="*", help="default: 1, 2, 4, ..., all"
+        "--threads",
+        type=lambda text: [int(t) for t in text.split(",")],
+        help="e.g. 1,2,4,8 (default: 1, 2, 4, ..., all)",
     )
     args = parser.parse_args(argv)
 
