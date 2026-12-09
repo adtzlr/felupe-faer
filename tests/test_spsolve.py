@@ -140,11 +140,61 @@ def test_shapes():
 
 def test_pattern_change():
     solver = ff.FaerSolver()
-    for n in [5, 6, 6, 7]:
+    for n, pattern in zip([5, 6, 6, 7], ["new", "new", "same", "new"]):
         A = laplace(n, dim=2)
         b = np.ones(A.shape[0])
         check(A, solver(A, b), b)
-    assert solver._pattern[0] == (49, 49)
+        assert solver.info["pattern"] == pattern
+    assert solver._pattern["shape"] == (49, 49)
+
+
+def couple(A, pairs, value=-0.1):
+    "Add symmetric couplings to a matrix (like contact between points)."
+    A = A.tolil()
+    for i, j in pairs:
+        A[i, j] = A[j, i] = value
+        A[i, i] += 2 * abs(value)
+        A[j, j] += 2 * abs(value)
+    return A.tocsc()
+
+
+@pytest.mark.parametrize("symmetric", [None, False])
+@pytest.mark.parametrize("dtype", [None, np.float32])
+def test_changing_patterns(symmetric, dtype):
+    "Patterns of a changing active set re-use the analysis of their union (#8)."
+    K = laplace(8, dim=2)
+    b = np.arange(K.shape[0], dtype=float)
+    solver = ff.FaerSolver(symmetric=symmetric, dtype=dtype)
+    A1 = couple(K, [(0, 63), (5, 40)])
+    A2 = couple(K, [(0, 63), (7, 56)])  # a new coupling: the union is analyzed
+    A3 = couple(K, [(7, 56)])  # a subset of the union
+    for A, pattern in [(A1, "new"), (A2, "union"), (A3, "subset"), (A1, "subset"), (K, "subset")]:
+        x = solver(A, b)
+        check(A, x, b)
+        assert solver.info["pattern"] == pattern
+        assert solver.info["analyze"] > 0 if pattern in ("new", "union") else solver.info["analyze"] == 0
+    assert solver._pattern["indices"].size == couple(K, [(0, 63), (5, 40), (7, 56)]).nnz
+
+
+def test_pattern_growth_is_limited():
+    "The union is analyzed only up to 1.5 times the entries of the matrix."
+    n = 30
+    b = np.ones(n)
+    D = diags_array([2.0, -1.0, -1.0], offsets=[0, 1, -1], shape=(n, n)).tolil()
+    # a dense block of 10 x 10 entries (90 more than the tridiagonal 88)
+    block = D.copy()
+    block[:10, :10] = block[:10, :10].toarray() - 0.01 * (1 - np.eye(10))
+    # couplings of the first and the last point, outside of the block
+    corner = D.copy()
+    corner[0, n - 1] = corner[n - 1, 0] = -0.5
+    corner[0, 0] = corner[n - 1, n - 1] = 3.0
+
+    solver = ff.FaerSolver()
+    for A, pattern in [(block, "new"), (D, "subset"), (corner, "new"), (D, "subset")]:
+        A = A.tocsc()
+        check(A, solver(A, b), b)
+        assert solver.info["pattern"] == pattern
+    assert solver._pattern["indices"].size == corner.nnz
 
 
 def test_spsolve_cache():

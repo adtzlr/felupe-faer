@@ -5,7 +5,7 @@ import numpy as np
 from scipy.sparse import issparse
 from scipy.sparse.linalg import MatrixRankWarning
 
-from ._core import Solver
+from ._core import Solver, pattern_positions, pattern_union
 
 __all__ = ["FaerSolver", "spsolve"]
 
@@ -62,10 +62,16 @@ class FaerSolver:
 
     Notes
     -----
-    The ordering and the symbolic factorization are kept as long as the sparsity
-    pattern of the matrix does not change, i.e. only the numeric factorization runs
-    again for new values, e.g. in the Newton-Raphson iterations. The normwise backward
-    error of a solution is
+    The ordering and the symbolic factorization (the analysis) are kept as long as the
+    sparsity pattern of the matrix is a subset of the analyzed pattern, i.e. only the
+    numeric factorization runs again for new values, e.g. in the Newton-Raphson
+    iterations. The values of a subset are scattered into the analyzed pattern, with
+    zeros elsewhere. For a pattern with new entries, e.g. of contact with a changing
+    active set, the union with the analyzed pattern is analyzed, so the analyzed
+    pattern grows and covers the patterns of the next iterations; if the union has
+    more than 1.5 times the entries of the matrix, only its pattern is analyzed. The
+    key ``pattern`` of ``info`` is ``"same"``, ``"subset"``, ``"union"`` or ``"new"``.
+    The normwise backward error of a solution is
 
     ..  math::
         :label: faer-backward-error
@@ -172,24 +178,50 @@ class FaerSolver:
         return float(np.sqrt(eps))
 
     def _update_pattern(self, A):
-        "Reset the analysis if the sparsity pattern has changed."
+        """Update the analyzed sparsity pattern for a matrix and return the positions
+        of its values in the analyzed pattern (None for the same pattern).
+
+        A pattern which is a subset of the analyzed pattern re-uses the analysis, its
+        values are scattered into the analyzed pattern (zeros elsewhere). Otherwise, the
+        union of both patterns is analyzed, so that the analyzed pattern grows and
+        covers changing patterns, e.g. of contact with a changing active set, after a
+        few Newton-Raphson iterations. If the union would have more than
+        ``GROWTH`` times the entries of the matrix, only the pattern of the matrix is
+        analyzed."""
 
         pattern = self._pattern
-        same = (
-            pattern is not None
-            and pattern[0] == A.shape
-            and np.array_equal(pattern[1], A.indptr)
-            and np.array_equal(pattern[2], A.indices)
-        )
+        indptr = A.indptr.astype(np.int64, copy=False)
+        indices = A.indices.astype(np.int64, copy=False)
 
-        if not same:
-            self._pattern = (A.shape, A.indptr.copy(), A.indices.copy())
-            self._solvers = {}
-            self._kinds = {None: ["ldlt", "lu"], True: ["ldlt"], False: ["lu"]}[
-                self.symmetric
-            ]
-            dtype = A.dtype if self.dtype is None else self.dtype
-            self._single = dtype == np.float32
+        if pattern is not None and pattern["shape"] == A.shape:
+            if np.array_equal(pattern["indptr"], indptr) and np.array_equal(
+                pattern["indices"], indices
+            ):
+                self.info["pattern"] = "same"
+                return None
+
+            analyzed = (pattern["indptr"], pattern["indices"])
+            positions = pattern_positions(indptr, indices, *analyzed)
+            if positions is not None:
+                self.info["pattern"] = "subset"
+                return positions
+
+            union = pattern_union(*analyzed, indptr, indices)
+            if len(union[1]) <= GROWTH * len(indices):
+                self._analyze(A.shape, *union, "union")
+                return pattern_positions(indptr, indices, *union)
+
+        self._analyze(A.shape, indptr.copy(), indices.copy(), "new")
+        return None
+
+    def _analyze(self, shape, indptr, indices, kind):
+        "Reset the analysis for a new pattern."
+
+        self._pattern = {"shape": shape, "indptr": indptr, "indices": indices}
+        self._solvers = {}
+        self._kinds = {None: ["ldlt", "lu"], True: ["ldlt"], False: ["lu"]}[self.symmetric]
+        self._single = self._dtype == np.float32
+        self.info["pattern"] = kind
 
     def _solver(self, A, kind, single):
         "Return the solver (analysis) of a kind and precision for the pattern."
@@ -209,8 +241,8 @@ class FaerSolver:
 
             t0 = time.perf_counter()
             solver = Solver(
-                A.indptr.astype(np.int64, copy=False),
-                A.indices.astype(np.int64, copy=False),
+                self._pattern["indptr"],
+                self._pattern["indices"],
                 A.shape[0],
                 kind=kind,
                 single=single,
@@ -219,7 +251,7 @@ class FaerSolver:
                 pfactor=self.pfactor,
                 threads=0 if self.threads is None else self.threads,
             )
-            self.info["analyze"] = time.perf_counter() - t0
+            self.info["analyze"] += time.perf_counter() - t0
 
             if self.perturbation is not None:
                 solver.perturbation = self.perturbation
@@ -237,12 +269,20 @@ class FaerSolver:
         if A.shape[0] != A.shape[1]:
             raise ValueError("The matrix must be square.")
 
-        self._update_pattern(A)
+        self._dtype = A.dtype if self.dtype is None else self.dtype
+        self.info["analyze"] = 0.0
+        positions = self._update_pattern(A)
         tol = self._tolerance(A, b)
         self.info["singular"] = False
         dtype = np.result_type(A.dtype, b.dtype, np.float32)
 
         data = A.data.astype(np.float64, copy=False)
+
+        if positions is not None:
+            # the values of a subset of the analyzed pattern, zeros elsewhere
+            values = np.zeros(len(self._pattern["indices"]))
+            values[positions] = data
+            data = values
         B = np.asfortranarray(b.reshape(len(b), -1), dtype=np.float64)
 
         while True:
@@ -366,6 +406,10 @@ class FaerSolver:
 
 
 _solvers = {}
+
+# the maximum number of entries of the union of the analyzed pattern and the pattern
+# of a matrix, relative to the entries of the matrix, see FaerSolver._update_pattern()
+GROWTH = 1.5
 
 
 def spsolve(A, b, **kwargs):
