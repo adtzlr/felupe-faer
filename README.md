@@ -68,11 +68,15 @@ For new values, only the numeric factorization runs again. `spsolve()` caches it
 solvers at the module level for this, and is therefore not thread-safe. Use one
 `FaerSolver` per thread instead.
 
-Tiny pivots of the `LDLᵀ` decomposition are perturbed (static pivoting, as in PARDISO)
-and corrected by the iterative refinement. This also solves saddle-point problems with
-a zero diagonal block, e.g. of mixed-field formulations. A side effect: a singular
-matrix, e.g. with missing boundary conditions, leads to a large solution of a nearby
-matrix instead of NaN-values.
+The `LDLᵀ` decomposition uses static pivoting. With a fixed ordering, the supernodal
+factorization cannot interchange rows and columns across supernodes without
+invalidating the cached symbolic factorization. Instead, pivots smaller than
+`ε · max|aᵢⱼ|` are replaced by `±ε · max|aᵢⱼ|`, i.e. a nearby matrix is factorized.
+The iterative refinement with the original matrix recovers the solution, and the
+backward error shows whether this succeeded (otherwise, the solver falls back to
+`LU`). This also solves saddle-point problems with a zero diagonal block, e.g. of
+mixed-field formulations. A side effect: a singular matrix, e.g. with missing boundary
+conditions, leads to a large solution of a nearby matrix instead of NaN-values.
 
 ## Benchmarks
 
