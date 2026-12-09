@@ -24,7 +24,8 @@ await micropip.install("felupe-faer")
 ```
 
 The package depends only on NumPy and SciPy, not on FElupe. Wheels are built with
-maturin for Linux, macOS and Windows (Python ≥ 3.11, `abi3`). The Rust sources include
+maturin for Linux, macOS and Windows, each for x86-64 and ARM64 (Python ≥ 3.11,
+`abi3`). The Rust sources include
 faer and METIS (vendored, no system libraries).
 
 For Pyodide, the wheel is built with `pyodide build` for `wasm32-unknown-emscripten`

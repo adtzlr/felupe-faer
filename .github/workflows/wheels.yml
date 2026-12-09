@@ -23,12 +23,20 @@ jobs:
           - { os: macos, runner: macos-15-intel, target: x86_64 }
           - { os: macos, runner: macos-latest, target: aarch64 }
           - { os: windows, runner: windows-latest, target: x64 }
+          # Windows on ARM (e.g. Snapdragon X); NumPy and SciPy have wheels for
+          # win_arm64 of newer Python versions, which test the abi3 wheel
+          - { os: windows, runner: windows-11-arm, target: aarch64, python: "3.13" }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: ${{ matrix.platform.python || '3.11' }}
       - uses: PyO3/maturin-action@v1
+        env:
+          # Windows on ARM64: the headers of MSVC include <stdint.h> (e.g. math.h),
+          # which conflicts with the replacement gk_ms_stdint.h of GKlib (METIS) for
+          # old compilers; its include guard skips it, the types are of <stdint.h>
+          CFLAGS_aarch64_pc_windows_msvc: /FIstdint.h /D_MSC_STDINT_H_
         with:
           target: ${{ matrix.platform.target }}
           args: --release --out dist
