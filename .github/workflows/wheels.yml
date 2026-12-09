@@ -142,7 +142,7 @@ jobs:
           pattern: wheels-*
           merge-multiple: true
           path: dist
-      - name: Create the GitHub release with the notes of the changelog
+      - name: Create or update the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
@@ -153,4 +153,9 @@ jobs:
             found
           ' CHANGELOG.md > notes.md
           test -s notes.md
-          gh release create "$TAG" dist/* --title "$TAG" --notes-file notes.md
+          # a release created by hand keeps its notes, only the files are added
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --title "$TAG" --notes-file notes.md
+          fi
