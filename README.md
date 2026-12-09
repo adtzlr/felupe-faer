@@ -60,7 +60,7 @@ job.evaluate(solver=ff.FaerSolver())  # or solver=ff.spsolve
 | `dtype` | `None` | The precision of the factorization follows the matrix (`float32` or `float64`). `dtype=numpy.float32` with a `float64` matrix gives a mixed-precision solve: the factorization is in single precision, about twice as fast with half the memory, and the solution is refined in double precision. If single precision does not reach the tolerance, the solver switches to double precision. |
 | `ordering` | `"metis"` | Nested dissection by METIS. Vertices of a very high degree, e.g. the center points of multi-point constraints, are ordered last (`pfactor=100`). Alternatives are `"amd"`, `"natural"` or a custom permutation. |
 | `refine`, `tol` | `10`, `None` | Iterative refinement in double precision until the normwise backward error is below the tolerance. By default, the tolerance is the square root of the machine epsilon of the lowest precision of `A` and `b`, as in FElupe's `SuperLUSolver`. |
-| `threads` | `1` | The threads of the factorization (`None`: all). Always single-threaded in Pyodide. |
+| `threads` | `"auto"` | One thread for a factor `L` with less than 40 million values (80 million in `float32`), all threads for a larger one (see [Threads](#threads)). An integer, or `None` for all threads of the rayon pool. Always single-threaded in Pyodide. |
 | `singular` | `"nan"` | A singular matrix (see below) returns NaN-values with a `MatrixRankWarning`, like `scipy.sparse.linalg.spsolve`. `"warn"`: the solution of the perturbed matrix with the warning, `"raise"`: a `numpy.linalg.LinAlgError`. |
 
 The ordering and the symbolic factorization (the analysis) are kept as long as the
@@ -170,6 +170,40 @@ For comparison, PyPardiso (MKL, symmetric indefinite, one thread) took 1.80 s fo
 hex8 25³ model and 2.19 s for the tet10 13³ model on the same machine.
 
 Reproduce with `python benchmarks/benchmark.py hex8:18 hex20:13 tet10:13`.
+
+### Threads
+
+faer factorizes the supernodes one after another and runs the dense kernels of a
+supernode on the threads. So the threads pay off only for the large supernodes of
+large models, the top separators of the nested dissection; for small models, they cost
+time. `threads="auto"` (the default) therefore uses one thread for a factor `L` with
+less than 40 million values (80 million in single precision, with half of the work)
+and all threads for a larger one. The numeric factorization with 4 threads of the
+runners of GitHub (Linux and Windows, `benchmarks/threads.py`, workflow `benchmark`),
+relative to one thread:
+
+| model | n | values of `L` | float64 | float32 |
+|---|---|---|---|---|
+| hex8:20 | 21 640 | 13 M | 0.8–0.9× | 0.7–0.9× |
+| hex8:24 | 38 064 | 28 M | 1.0–1.2× | 0.8–1.0× |
+| hex8:27 | 54 729 | 47 M | 1.1× | 0.9–1.1× |
+| hex8:30 | 75 660 | 73 M | 1.2–1.5× | 1.0–1.3× |
+| hex8:40 | 182 480 | 247 M | 1.4–1.6× | 1.1–1.6× |
+| tet10:20 | 168 909 | 223 M | 1.3–1.7× | 1.2–1.5× |
+
+A Galaxy S24 (Exynos 2400 with cores of three different speeds, Termux, float64) fits
+the same limit with all threads, but two threads are much slower:
+
+| model | values of `L` | 2 threads | 4 threads | 10 threads (all) |
+|---|---|---|---|---|
+| hex8:20 | 13 M | 0.5× | 0.7× | 0.7× |
+| hex8:24 | 28 M | 0.5× | 0.9× | 1.1× |
+| hex8:27 | 47 M | 0.5× | 1.1× | 1.1× |
+| hex8:30 | 73 M | 0.9× | 1.4× | 1.5× |
+
+The runners are virtual machines with 4 threads, probably on 2 cores. On a desktop
+with more cores, measure with `python benchmarks/threads.py hex8:30 hex8:40 hex8:50` (other numbers of
+threads e.g. with `--threads 1,2,4,8,16`).
 
 ### In Pyodide
 
