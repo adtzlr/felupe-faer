@@ -36,6 +36,13 @@ jobs:
           # GKlib (METIS) defines _XOPEN_SOURCE without a value, which hides
           # siginfo_t in the headers of older glibc versions
           docker-options: -e CFLAGS=-D_GNU_SOURCE
+      - name: Test the wheel
+        shell: bash
+        run: |
+          python -m pip install --no-index --find-links dist felupe-faer
+          python -m pip install pytest felupe
+          python -m pytest tests
+          python -m pytest --doctest-modules --pyargs felupe_faer
       - uses: actions/upload-artifact@v4
         with:
           name: wheels-${{ matrix.platform.os }}-${{ matrix.platform.target }}
@@ -49,6 +56,14 @@ jobs:
         with:
           command: sdist
           args: --out dist
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build and test from the sdist
+        run: |
+          python -m pip install dist/*.tar.gz pytest felupe
+          python -m pytest tests
       - uses: actions/upload-artifact@v4
         with:
           name: wheels-sdist
