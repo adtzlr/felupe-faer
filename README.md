@@ -202,6 +202,16 @@ float64):
 | hex8:27 | 47 M | 0.5× | 1.2× |
 | hex8:30 | 73 M | 0.6× | 1.0× |
 
+A Galaxy S24 (Exynos 2400 with cores of three different speeds, Termux, float64) fits
+the same limit with all threads, but two threads are much slower:
+
+| model | values of `L` | 2 threads | 4 threads | 10 threads (all) |
+|---|---|---|---|---|
+| hex8:20 | 13 M | 0.5× | 0.7× | 0.7× |
+| hex8:24 | 28 M | 0.5× | 0.9× | 1.1× |
+| hex8:27 | 47 M | 0.5× | 1.1× | 1.1× |
+| hex8:30 | 73 M | 0.9× | 1.4× | 1.5× |
+
 The runners are virtual machines with 4 threads, probably on 2 cores. On a desktop
 with more cores, measure with `python benchmarks/threads.py hex8:30 hex8:40 hex8:50` (other numbers of
 threads e.g. with `--threads 1,2,4,8,16`).
