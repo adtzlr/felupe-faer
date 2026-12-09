@@ -1,0 +1,223 @@
+import warnings
+
+import numpy as np
+import pytest
+from scipy.sparse import bmat, csr_matrix, diags_array, eye_array, random_array
+from scipy.sparse.linalg import MatrixRankWarning
+from scipy.sparse.linalg import spsolve as scipy_spsolve
+
+import felupe_faer as ff
+from felupe_faer._core import Solver
+
+
+def laplace(n, dim=2):
+    "A symmetric positive definite matrix (finite differences in 2d or 3d)."
+    T = diags_array([-1.0, 2.0, -1.0], offsets=[-1, 0, 1], shape=(n, n))
+    I = eye_array(n)
+    if dim == 2:
+        return (_kron(T, I) + _kron(I, T)).tocsc()
+    return (_kron(_kron(T, I), I) + _kron(_kron(I, T), I) + _kron(_kron(I, I), T)).tocsc()
+
+
+def _kron(A, B):
+    from scipy.sparse import kron
+
+    return kron(A, B, format="csr")
+
+
+def nonsymmetric(n=200, seed=1):
+    "A non-symmetric matrix with a symmetric pattern, not diagonally dominant."
+    A = laplace(int(np.sqrt(n)), dim=2)
+    rng = np.random.default_rng(seed)
+    S = A.copy()
+    S.data = rng.uniform(-1.0, 1.0, size=S.nnz)
+    S = S - S.T  # skew-symmetric part with the same pattern
+    return (A + 3.0 * S).tocsc()
+
+
+def check(A, x, b, tol=1e-10):
+    r = b - A @ x
+    error = np.abs(r).max() / (abs(A).sum(axis=1).max() * np.abs(x).max() + np.abs(b).max())
+    assert error < tol, error
+
+
+@pytest.mark.parametrize("ordering", ["metis", "amd", "natural"])
+@pytest.mark.parametrize("symmetric", [None, True, False])
+def test_spd(ordering, symmetric):
+    A = laplace(20, dim=3)
+    b = np.arange(A.shape[0], dtype=float)
+    solver = ff.FaerSolver(symmetric=symmetric, ordering=ordering)
+    x = solver(A, b)
+    np.testing.assert_allclose(x, scipy_spsolve(A, b), rtol=1e-10, atol=1e-10)
+    assert solver.info["kind"] == ("lu" if symmetric is False else "ldlt")
+
+
+def test_custom_ordering():
+    A = laplace(15, dim=2)
+    b = np.ones(A.shape[0])
+    perm = np.random.default_rng(2).permutation(A.shape[0])
+    x = ff.FaerSolver(ordering=perm)(A, b)
+    check(A, x, b)
+
+    with pytest.raises(ValueError):
+        ff.FaerSolver(ordering=perm[:-1])(A, b)
+
+
+def test_fallback_lu():
+    A = nonsymmetric()
+    b = np.ones(A.shape[0])
+    solver = ff.FaerSolver()
+    x = solver(A, b)
+    check(A, x, b)
+    assert solver.info["kind"] == "lu"
+
+    # sticky: the next solve with the same pattern starts with LU
+    x = solver(A, 2 * b)
+    assert solver.info["kind"] == "lu"
+    check(A, x, 2 * b)
+
+    # a symmetric-only solver warns
+    with pytest.warns(UserWarning, match="backward error"):
+        ff.FaerSolver(symmetric=True, refine=1)(A, b)
+
+
+def test_saddle_point():
+    "Symmetric indefinite with a zero diagonal block (static pivoting + refinement)."
+    K = laplace(10, dim=2)
+    rng = np.random.default_rng(3)
+    B = random_array((20, K.shape[0]), density=0.05, rng=rng) + eye_array(20, K.shape[0])
+    A = bmat([[K, B.T], [B, None]]).tocsc()
+    b = np.ones(A.shape[0])
+    solver = ff.FaerSolver()
+    x = solver(A, b)
+    check(A, x, b, tol=1.5e-8)  # refined until the default tolerance sqrt(eps)
+    assert solver.info["kind"] == "ldlt"
+    assert solver.info["backward_error"] <= 1.5e-8
+
+    # a tighter tolerance
+    x = ff.FaerSolver(tol=1e-15)(A, b)
+    check(A, x, b, tol=1e-14)
+
+
+def test_dtypes():
+    A = laplace(12, dim=3)
+    b = np.ones(A.shape[0])
+
+    # float32 matrix: factorization and result in single precision
+    solver = ff.FaerSolver()
+    x = solver(A.astype(np.float32), b.astype(np.float32))
+    assert x.dtype == np.float32
+    assert solver.info["dtype"] == "float32"
+    np.testing.assert_allclose(x, scipy_spsolve(A, b), rtol=1e-4)
+
+    # mixed precision: single precision factorization, double precision result
+    solver = ff.FaerSolver(dtype=np.float32)
+    x = solver(A, b)
+    assert x.dtype == np.float64
+    assert solver.info["dtype"] == "float32"
+    assert solver.info["backward_error"] <= 1.5e-8  # refined to the default tolerance
+    np.testing.assert_allclose(x, scipy_spsolve(A, b), rtol=1e-7)
+
+    with pytest.raises(ValueError):
+        ff.FaerSolver(dtype=np.int32)
+
+
+def test_shapes():
+    A = laplace(8, dim=2)
+    n = A.shape[0]
+    B = np.random.default_rng(4).random((n, 3))
+    solver = ff.FaerSolver()
+
+    X = solver(A, B)
+    assert X.shape == (n, 3)
+    np.testing.assert_allclose(X, scipy_spsolve(A, B), rtol=1e-10)
+
+    assert solver(A, B[:, :1]).shape == (n,)
+    assert solver(A, csr_matrix(B[:, :1])).shape == (n,)
+    assert solver(A.toarray(), B[:, 0]).shape == (n,)  # dense matrix
+    assert ff.spsolve(A, B[:, 0]).shape == (n,)
+
+
+def test_pattern_change():
+    solver = ff.FaerSolver()
+    for n in [5, 6, 6, 7]:
+        A = laplace(n, dim=2)
+        b = np.ones(A.shape[0])
+        check(A, solver(A, b), b)
+    assert solver._pattern[0] == (49, 49)
+
+
+def test_spsolve_cache():
+    A = laplace(6, dim=2)
+    b = np.ones(A.shape[0])
+    ff.spsolve(A, b)
+    ff.spsolve(A, b, ordering="amd")
+    ff.spsolve(A, b, ordering="amd")
+    keys = list(ff._solver._solvers)
+    assert len(keys) == len(set(keys))
+    assert (("ordering", "amd"),) in keys
+
+
+def test_singular():
+    A = csr_matrix(np.array([[1.0, 1.0], [1.0, 1.0]]))
+    b = np.array([1.0, 2.0])
+
+    # LU: zero pivot -> NaN-values and a warning, like scipy.sparse.linalg.spsolve
+    with pytest.warns(MatrixRankWarning):
+        x = ff.FaerSolver(symmetric=False)(A, b)
+    assert np.isnan(x).all()
+
+    # LDLT: the zero pivot is perturbed (static pivoting, like PARDISO), i.e. a
+    # singular matrix results in a large solution of a nearby matrix
+    x = ff.FaerSolver(symmetric=True)(A, b)
+    assert np.abs(x).max() > 1e6
+
+
+def test_dense_row():
+    "A hub vertex coupled to many others (like the center point of an MPC)."
+    K = laplace(30, dim=2).tolil()
+    n = K.shape[0]
+    hub = n - 1
+    K[hub, :] = 1e-3
+    K[:, hub] = 1e-3
+    K[hub, hub] = n
+    A = K.tocsc()
+    b = np.ones(n)
+    for pfactor in [0, 100]:
+        x = ff.FaerSolver(pfactor=pfactor)(A, b)
+        check(A, x, b)
+
+
+def test_threads():
+    A = laplace(14, dim=3)
+    b = np.ones(A.shape[0])
+    x1 = ff.FaerSolver(threads=1)(A, b)
+    x2 = ff.FaerSolver(threads=None)(A, b)
+    np.testing.assert_allclose(x1, x2, rtol=1e-12)
+
+
+@pytest.mark.parametrize("kind", ["llt", "ldlt", "lblt", "lu"])
+def test_core(kind):
+    A = laplace(10, dim=2)
+    b = np.ones(A.shape[0])
+    solver = Solver(A.indptr.astype(np.int64), A.indices.astype(np.int64), A.shape[0], kind=kind)
+    assert solver.kind == kind and solver.n == A.shape[0] and solver.nnz == A.nnz
+    solver.factorize(A.data)
+    x, error, steps = solver.solve(b, 10, 1e-14)
+    assert error < 1e-14
+    check(A, x, b)
+
+    with pytest.raises(ValueError):
+        Solver(A.indptr.astype(np.int64), A.indices.astype(np.int64), A.shape[0], kind="qr")
+    with pytest.raises(ValueError):
+        Solver(A.indptr.astype(np.int64), A.indices.astype(np.int64), A.shape[0], ordering="rcm")
+    with pytest.raises(RuntimeError):
+        solver.factorize(A.data[:-1])
+
+
+def test_tiny():
+    for n in [1, 2]:
+        A = csr_matrix(np.eye(n) * 2.0)
+        np.testing.assert_allclose(ff.spsolve(A, np.ones(n)), 0.5)
+    A = csr_matrix(np.diag([1.0, 2.0, 3.0]))  # no off-diagonal entries (METIS)
+    np.testing.assert_allclose(ff.FaerSolver()(A, np.ones(3)), [1.0, 0.5, 1 / 3])

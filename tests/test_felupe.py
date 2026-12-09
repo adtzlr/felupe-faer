@@ -1,0 +1,107 @@
+"""Newton-Raphson jobs of FElupe with FaerSolver, compared to FElupe's SuperLUSolver."""
+
+import numpy as np
+import pytest
+
+import felupe_faer as ff
+
+fem = pytest.importorskip("felupe")
+
+
+def solve(solver, items_and_boundaries, ramp_values):
+    items, boundaries, ramp_key, field = items_and_boundaries()
+    step = fem.Step(items=items, ramp={ramp_key(items, boundaries): ramp_values}, boundaries=boundaries)
+    fem.Job(steps=[step]).evaluate(solver=solver, verbose=0)
+    return field[0].values.copy()
+
+
+def compare(model, ramp_values, solver):
+    u_ref = solve(fem.solve.SuperLUSolver(), model, ramp_values)
+    u = solve(solver, model, ramp_values)
+    np.testing.assert_allclose(u, u_ref, rtol=1e-8, atol=1e-10 * np.abs(u_ref).max())
+    return solver
+
+
+def compression(nearly_incompressible=False, n=6):
+    def model():
+        mesh = fem.Cube(n=n)
+        region = fem.RegionHexahedron(mesh)
+        field = fem.FieldContainer([fem.Field(region, dim=3)])
+        boundaries = fem.dof.uniaxial(field, clamped=True)
+        if nearly_incompressible:
+            solid = fem.SolidBodyNearlyIncompressible(fem.NeoHooke(mu=1.0), field, bulk=5000.0)
+        else:
+            solid = fem.SolidBody(fem.NeoHookeCompressible(mu=1.0, lmbda=5.0), field)
+        return [solid], boundaries, lambda items, b: b["move"], field
+
+    return model
+
+
+@pytest.mark.parametrize("dtype", [None, np.float32])
+@pytest.mark.parametrize("ordering", ["metis", "amd"])
+def test_compression(ordering, dtype):
+    solver = compare(compression(), [-0.1, -0.2], ff.FaerSolver(ordering=ordering, dtype=dtype))
+    assert solver.info["kind"] == "ldlt"
+
+
+def test_nearly_incompressible():
+    solver = compare(compression(nearly_incompressible=True), [-0.1, -0.2], ff.FaerSolver())
+    assert solver.info["kind"] == "ldlt"
+
+
+def test_three_field_variation():
+    "A mixed-field formulation (u, p, J) with a zero diagonal block."
+
+    def model():
+        mesh = fem.Cube(n=4)
+        region = fem.RegionHexahedron(mesh)
+        field = fem.FieldsMixed(region, n=3)
+        boundaries = fem.dof.uniaxial(field, clamped=True)
+        umat = fem.ThreeFieldVariation(fem.NeoHooke(mu=1.0, bulk=5000.0))
+        solid = fem.SolidBody(umat, field)
+        return [solid], boundaries, lambda items, b: b["move"], field
+
+    compare(model, [-0.1, -0.2], ff.FaerSolver())
+
+
+def test_multi_point_constraint():
+    "The center point of the MPC is coupled to all points of a face (a dense row)."
+
+    def model():
+        mesh = fem.Cube(n=6)
+        mesh.update(points=np.vstack([mesh.points, [0.5, 0.5, 1.5]]))
+        region = fem.RegionHexahedron(mesh)
+        field = fem.FieldContainer([fem.Field(region, dim=3)])
+        top = np.flatnonzero(np.isclose(mesh.points[:, 2], 1.0))
+        center = len(mesh.points) - 1
+        mpc = fem.MultiPointConstraint(field, points=top, centerpoint=center)
+        mask = np.zeros(len(mesh.points), dtype=bool)
+        mask[center] = True
+        boundaries = {
+            "bottom": fem.Boundary(field[0], fz=0.0),
+            "center": fem.Boundary(field[0], mask=mask, skip=(0, 0, 1)),  # fix x, y
+            "move": fem.Boundary(field[0], mask=mask, skip=(1, 1, 0)),  # move z
+        }
+        solid = fem.SolidBody(fem.NeoHookeCompressible(mu=1.0, lmbda=5.0), field)
+        return [solid, mpc], boundaries, lambda items, b: b["move"], field
+
+    compare(model, [-0.1, -0.2], ff.FaerSolver())
+
+
+def test_follower_pressure():
+    "The pressure on the deformed surface leads to a non-symmetric tangent -> LU."
+
+    def model():
+        mesh = fem.Cube(n=6)
+        region = fem.RegionHexahedron(mesh)
+        field = fem.FieldContainer([fem.Field(region, dim=3)])
+        top = fem.RegionHexahedronBoundary(mesh, mask=np.isclose(mesh.points[:, 2], 1.0))
+        field_top = fem.FieldContainer([fem.Field(top, dim=3)])
+        field_top.link(field)
+        boundaries = {"bottom": fem.Boundary(field[0], fz=0.0)}
+        solid = fem.SolidBody(fem.NeoHookeCompressible(mu=1.0, lmbda=5.0), field)
+        pressure = fem.SolidBodyPressure(field_top)
+        return [solid, pressure], boundaries, lambda items, b: items[1], field
+
+    solver = compare(model, [0.1, 0.2, 0.3], ff.FaerSolver())
+    assert solver.info["kind"] == "lu"

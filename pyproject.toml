@@ -1,0 +1,34 @@
+[build-system]
+requires = ["maturin>=1.7,<2"]
+build-backend = "maturin"
+
+[project]
+name = "felupe-faer"
+description = "Sparse direct solver for FElupe based on the supernodal factorizations of faer"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Andreas Dutzler" }]
+requires-python = ">=3.11"
+dependencies = ["numpy", "scipy"]
+keywords = ["sparse", "linear-solver", "cholesky", "ldlt", "finite-element-method", "felupe", "faer"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Rust",
+    "Topic :: Scientific/Engineering :: Mathematics",
+]
+dynamic = ["version"]
+
+[project.optional-dependencies]
+test = ["pytest", "felupe"]
+
+[project.urls]
+Repository = "https://github.com/adtzlr/felupe-faer"
+
+[tool.maturin]
+python-source = "python"
+module-name = "felupe_faer._core"
+features = ["pyo3/extension-module"]

@@ -1,0 +1,28 @@
+[package]
+name = "felupe-faer"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Sparse direct solver for FElupe based on the supernodal factorizations of faer"
+repository = "https://github.com/adtzlr/felupe-faer"
+readme = "README.md"
+
+[lib]
+name = "_core"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+faer = { version = "0.24", default-features = false, features = ["std", "sparse-linalg"] }
+dyn-stack = "0.13"
+metis-sys = "0.3"
+pyo3 = { version = "0.30", features = ["abi3-py311"] }
+numpy = "0.30"
+
+# multi-threaded factorization on desktop platforms (WebAssembly/Pyodide: single-threaded)
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+faer = { version = "0.24", default-features = false, features = ["std", "sparse-linalg", "rayon"] }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
