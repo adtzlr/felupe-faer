@@ -8,7 +8,9 @@ It also runs in Pyodide, in Node (``pyodide venv``) or in the browser
 The matrices are the reduced tangent stiffness matrices ``K[dof1][:, dof1]`` of a
 compressible NeoHooke cube (clamped, uniaxial compression) at a deformed state. The
 times of felupe-faer include the analysis (ordering and symbolic factorization), which
-runs once per sparsity pattern, and the numeric factorization.
+runs once per sparsity pattern, and the numeric factorization. The second time of the
+faer columns is the numeric factorization alone, i.e. of a Newton-Raphson iteration
+with a cached analysis. SuperLU (``scipy.sparse.linalg.splu``) has no separate analysis.
 """
 
 import argparse
@@ -118,13 +120,19 @@ def main(argv=None):
             ("faer METIS", "metis", False),
             ("faer METIS f32", "metis", True),
         ]:
-            times[column], solver = best(lambda: faer(A, ordering, single, args.threads), args.repeat)
+            total, solver = best(lambda: faer(A, ordering, single, args.threads), args.repeat)
+            numeric, _ = best(lambda: solver.factorize(A.data), args.repeat)
+            times[column] = (total, numeric)
             x, error, steps = solver.solve(b, 10, 1.5e-8)
             assert error <= 1.5e-8, (column, error)
 
         x = ff.spsolve(A, b)
         assert np.abs(A @ x - b).max() < 1e-6 * np.abs(b).max() * 1e3
-        cells = " | ".join(f"{times[c]:.3f}" for c in columns)
+        cells = " | ".join(
+            f"{times[c][0]:.3f} / {times[c][1]:.3f}" if isinstance(times[c], tuple)
+            else f"{times[c]:.3f}"
+            for c in columns
+        )
         print(f"| {kind} {n} | {A.shape[0]} | {A.nnz} | {cells} |", flush=True)
 
 
