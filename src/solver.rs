@@ -232,8 +232,12 @@ impl<T: Scalar> Factor<T> {
                     .map_err(|e| format!("LLT failed (not positive definite?): {e:?}"))?;
             }
             Kind::Ldlt => {
-                // static pivoting (as in PARDISO): pivots below eps * max|a_ij| are
-                // replaced by +/- eps * max|a_ij|, iterative refinement corrects this
+                // static pivoting: a supernodal LDL^T with a fixed ordering cannot
+                // interchange rows and columns across supernodes without invalidating
+                // the (cached) symbolic factorization. Pivots below eps * max|a_ij| are
+                // therefore replaced by +/- eps * max|a_ij|, i.e. a nearby matrix A + E
+                // is factorized. The iterative refinement with the original matrix A
+                // recovers the solution if A is nonsingular.
                 let amax = values.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
                 let eps = T::from_f64(perturbation * amax);
                 self.chol

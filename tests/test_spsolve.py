@@ -167,7 +167,7 @@ def test_singular():
         x = ff.FaerSolver(symmetric=False)(A, b)
     assert np.isnan(x).all()
 
-    # LDLT: the zero pivot is perturbed (static pivoting, like PARDISO), i.e. a
+    # LDLT: the zero pivot is perturbed (static pivoting), i.e. a
     # singular matrix results in a large solution of a nearby matrix
     x = ff.FaerSolver(symmetric=True)(A, b)
     assert np.abs(x).max() > 1e6
