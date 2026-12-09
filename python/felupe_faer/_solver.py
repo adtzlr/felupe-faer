@@ -49,8 +49,8 @@ class FaerSolver:
         The number of threads of the numeric factorization and of the solve. None uses
         all threads of the global rayon pool (see the environment variable
         ``RAYON_NUM_THREADS``). ``"auto"`` (default) uses one thread for a factor
-        :math:`L` with less than ``AUTO_THREADS`` (40 million) values and all threads
-        for a larger one: the threads run the dense kernels of the supernodes, which pay
+        :math:`L` with less than ``AUTO_THREADS`` (40 million) values, or twice as many
+        in single precision, and all threads for a larger one: the threads run the dense kernels of the supernodes, which pay
         off only for the large supernodes of large models. The analysis is always
         single-threaded, and so is everything in WebAssembly (Pyodide).
     perturbation : float or None, optional
@@ -271,7 +271,7 @@ class FaerSolver:
 
     def _auto_threads(self, solver, A):
         """The threads of ``threads="auto"`` for a solver: all (0) for a factor with at
-        least ``AUTO_THREADS`` values, else one. LU has no size of its factor before
+        least ``AUTO_THREADS`` values (twice as many in single precision), else one. LU has no size of its factor before
         the numeric factorization: it takes the threads of a symmetric decomposition of
         the pattern, else its factor is estimated by ten times the entries of A."""
 
@@ -281,7 +281,10 @@ class FaerSolver:
             symmetric = [s for (kind, _), s in self._solvers.items() if kind != "lu"]
             values = symmetric[0].factor_nnz if symmetric else 10 * A.nnz
 
-        return 0 if values >= AUTO_THREADS else 1
+        # single precision: half of the work, so the threads pay off from twice as many
+        # values on
+        limit = AUTO_THREADS * (2 if solver.single else 1)
+        return 0 if values >= limit else 1
 
     def _solve_sparse(self, A, b):
         "Solve a linear equation system with a sparse matrix."
