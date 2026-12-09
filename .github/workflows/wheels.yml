@@ -32,6 +32,11 @@ jobs:
         with:
           python-version: ${{ matrix.platform.python || '3.11' }}
       - uses: PyO3/maturin-action@v1
+        env:
+          # Windows on ARM64: the headers of MSVC include <stdint.h> (e.g. math.h),
+          # which conflicts with the replacement gk_ms_stdint.h of GKlib (METIS) for
+          # old compilers; its include guard skips it, the types are of <stdint.h>
+          CFLAGS_aarch64_pc_windows_msvc: /FIstdint.h /D_MSC_STDINT_H_
         with:
           target: ${{ matrix.platform.target }}
           args: --release --out dist
