@@ -1,0 +1,43 @@
+name: benchmark
+
+# The threads of the numeric factorization (benchmarks/threads.py, #11) on the
+# runners of GitHub (3-4 cores). Manually, or when the benchmark changes.
+on:
+  workflow_dispatch:
+    inputs:
+      cases:
+        description: "the models, e.g. hex8:20 hex8:30 hex8:40 tet10:20"
+        default: "hex8:20 hex8:30 hex8:40 tet10:20"
+  pull_request:
+    paths:
+      - benchmarks/threads.py
+      - .github/workflows/benchmark.yml
+
+jobs:
+  threads:
+    name: threads / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install
+        run: pip install . felupe
+      - name: Threads
+        shell: bash
+        env:
+          CASES: ${{ inputs.cases || 'hex8:20 hex8:30 hex8:40 tet10:20' }}
+        run: |
+          cd benchmarks
+          for precision in "" "--single"; do
+            python threads.py --repeat 2 $precision $CASES | tee -a "$GITHUB_STEP_SUMMARY"
+            echo >> "$GITHUB_STEP_SUMMARY"
+          done
