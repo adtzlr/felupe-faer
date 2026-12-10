@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-10
+
 ### Added
 - `FaerSolver(scale=True)` (default): the matrix is scaled symmetrically, `D A D` with `Dᵢᵢ = 1 / √maxⱼ|aᵢⱼ|`, before it is factorized, and the solution is scaled back (#35). The pivots of the `LDLᵀ` decomposition are perturbed relative to the values of their own rows, not of the largest values of the matrix. A u-p-J cube of steel (hexahedrons, 17,534 unknowns) has no perturbed pivots, and the `LDLᵀ` solves it in 0.17 s instead of 2.3 s of `LU` (SuperLU: 1.3 s); a matrix in single precision of a u-p-J model of rubber is factorized in single precision instead of falling back to double precision. The backward errors and the residual of `info` are those of the scaled system.
 
@@ -44,7 +46,8 @@ All notable changes to this project will be documented in this file.
 - The low-level class `felupe_faer._core.Solver` (PyO3) with the phases analysis, factorization and solve.
 - A Pyodide (WebAssembly) wheel, compiled with WebAssembly SIMD (`simd128`), and the flag `felupe_faer._core.simd128`.
 
-[Unreleased]: https://github.com/adtzlr/felupe-faer/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/adtzlr/felupe-faer/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/adtzlr/felupe-faer/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/adtzlr/felupe-faer/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/adtzlr/felupe-faer/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/adtzlr/felupe-faer/releases/tag/v0.1.0
