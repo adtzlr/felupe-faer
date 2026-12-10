@@ -4,9 +4,11 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-10
+
 ### Added
-- `benchmarks/meshes.py`: the orderings METIS and AMD for unstructured meshes of Gmsh, a mixed mesh of hexahedrons and tetrahedrons and models with multi-point constraints (#9). METIS gives 1.2 to 3 times fewer values of `L` than AMD.
 - An `LU` decomposition with static pivoting for non-symmetric matrices, `kind="static_lu"` (#38), like PARDISO: the METIS ordering and the supernodal symbolic factorization of `A + Aᵀ` are shared by `L` and `Uᵀ`, the supernodes are factorized right-looking with dense kernels of faer, rows are interchanged only inside the diagonal block of a supernode, and pivots below the perturbation are perturbed as for the `LDLᵀ`. The `LU` of faer (partial pivoting, COLAMD) has the structure of `AᵀA` with about three times the values: a non-symmetric tangent of a NeoHooke cube with 29,084 unknowns is analyzed and factorized in 2.2 s instead of 5.8 s (PyPardiso: 1.4 s), one with 75,660 unknowns in 10.3 s instead of running out of memory (PyPardiso: 8.6 s). The zero diagonal of a non-condensed three-field variation u-p-J is handled by the pivoting inside the supernodes, without perturbed pivots.
+- `benchmarks/meshes.py`: the orderings METIS and AMD for unstructured meshes of Gmsh, a mixed mesh of hexahedrons and tetrahedrons and models with multi-point constraints (#9). METIS gives 1.2 to 3 times fewer values of `L` than AMD.
 
 ### Changed
 - The default of `pfactor` is 0 (#9): METIS no longer orders the vertices of a very high degree last, e.g. the center points of multi-point constraints. On unstructured meshes of Gmsh with MPC (`benchmarks/meshes.py`), this did not reduce the fill-in, but METIS then did not compress the graph to the points and took 1.5 times longer (1.86 s instead of 1.15 s for 81,867 unknowns). `FaerSolver(pfactor=100)` restores the previous behavior.
@@ -56,7 +58,8 @@ All notable changes to this project will be documented in this file.
 - The low-level class `felupe_faer._core.Solver` (PyO3) with the phases analysis, factorization and solve.
 - A Pyodide (WebAssembly) wheel, compiled with WebAssembly SIMD (`simd128`), and the flag `felupe_faer._core.simd128`.
 
-[Unreleased]: https://github.com/adtzlr/felupe-faer/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/adtzlr/felupe-faer/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/adtzlr/felupe-faer/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/adtzlr/felupe-faer/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/adtzlr/felupe-faer/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/adtzlr/felupe-faer/compare/v0.1.0...v0.1.1
