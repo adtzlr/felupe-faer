@@ -31,7 +31,7 @@ struct PySolver {
 #[pymethods]
 impl PySolver {
     #[new]
-    #[pyo3(signature = (indptr, indices, n, kind = "ldlt", single = false, ordering = "amd", perm = None, pfactor = 100, threads = 0))]
+    #[pyo3(signature = (indptr, indices, n, kind = "ldlt", single = false, ordering = "amd", perm = None, pfactor = 0, threads = 0))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         py: Python<'_>,

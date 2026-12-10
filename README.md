@@ -74,7 +74,7 @@ job.evaluate(solver=ff.FaerSolver())  # or solver=ff.spsolve
 |---|---|---|
 | `symmetric` | `None` | Factorize by a symmetric `LDLᵀ` decomposition first. If the backward error is above the tolerance (non-symmetric values, e.g. of follower loads or frictional contact), fall back to an `LU` decomposition with static pivoting on the structure of `A + Aᵀ` (see [Non-symmetric matrices](#non-symmetric-matrices)), then to the `LU` decomposition of faer with partial pivoting. `True`: only `LDLᵀ`, `False`: only the `LU` decompositions. |
 | `dtype` | `None` | The precision of the factorization follows the matrix (`float32` or `float64`). `dtype=numpy.float32` with a `float64` matrix gives a mixed-precision solve: the factorization is in single precision, about twice as fast with half the memory, and the solution is refined in double precision. If single precision does not reach the tolerance, the solver switches to double precision. |
-| `ordering` | `"metis"` | Nested dissection by METIS. Vertices of a very high degree, e.g. the center points of multi-point constraints, are ordered last (`pfactor=100`). Alternatives are `"amd"`, `"natural"` or a custom permutation. |
+| `ordering` | `"metis"` | Nested dissection by METIS. With `pfactor > 0`, vertices of a very high degree, e.g. the center points of multi-point constraints, are ordered last (see [Unstructured meshes](#unstructured-meshes)). Alternatives are `"amd"`, `"natural"` or a custom permutation. |
 | `refine`, `tol` | `10`, `None` | Iterative refinement in double precision until the normwise backward error is below the tolerance. By default, the tolerance is the square root of the machine epsilon of the lowest precision of `A` and `b`, as in FElupe's `SuperLUSolver`. |
 | `threads` | `"auto"` | One thread for a factor `L` with less than 40 million values (80 million in `float32`), all threads for a larger one (see [Threads](#threads)). An integer, or `None` for all threads of the rayon pool. Always single-threaded in Pyodide. |
 | `singular` | `"nan"` | A singular matrix (see below) returns NaN-values with a `MatrixRankWarning`, like `scipy.sparse.linalg.spsolve`. `"warn"`: the solution of the perturbed matrix with the warning, `"raise"`: a `numpy.linalg.LinAlgError`. |
@@ -246,6 +246,30 @@ For comparison, PyPardiso (MKL, symmetric indefinite, one thread) took 1.80 s fo
 hex8 25³ model and 2.19 s for the tet10 13³ model on the same machine.
 
 Reproduce with `python benchmarks/benchmark.py hex8:18 hex20:13 tet10:13`.
+
+### Unstructured meshes
+
+Tetrahedral meshes of Gmsh, a mixed mesh and models with multi-point constraints (MPC)
+of FElupe (`benchmarks/meshes.py`, NeoHooke, undeformed state). Times in seconds of the
+ordering and of the numeric `LDLᵀ` factorization (one thread), values of `L` in
+millions:
+
+| model | n | METIS | METIS, `pfactor=100` | AMD |
+|---|---|---|---|---|
+| tet10, block with holes | 54 012 | 0.46 / 1.15 (27.3 M) | 0.56 / 1.12 (27.3 M) | 0.25 / 1.86 (43.0 M) |
+| tet4, block with holes | 48 807 | 0.33 / 0.65 (22.4 M) | 0.30 / 0.63 (22.4 M) | 0.11 / 1.33 (35.3 M) |
+| tet10, thin plate with holes | 71 334 | 0.61 / 0.63 (17.6 M) | 0.70 / 0.49 (17.6 M) | 0.20 / 0.61 (20.8 M) |
+| hex8 + tet4, mixed | 79 488 | 1.09 / 3.32 (70.0 M) | 1.19 / 3.22 (70.0 M) | 0.17 / 24.5 (206.7 M) |
+| tet10, four bodies, MPC of the end faces | 81 867 | 1.15 / 0.82 (27.8 M) | 1.86 / 0.77 (27.9 M) | 0.36 / 1.22 (36.1 M) |
+| tet10, block, MPC of the surface (5 113 points) | 54 015 | 0.92 / 1.07 (27.6 M) | 1.40 / 1.06 (27.4 M) | 0.23 / 1.92 (40.0 M) |
+
+METIS gives 1.2 to 3 times fewer values of `L` than AMD, and the factorization is up to
+7 times faster. On a thin plate, the difference is small. METIS takes longer to order,
+but the ordering runs only once per pattern. Ordering the center points of the MPC last
+(`pfactor=100`) does not reduce the fill-in, but METIS then orders the graph of the
+degrees of freedom without compressing it to the points, which takes 1.5 times longer.
+Hence, the default is `pfactor=0`. Ordering the compressed graph of the points directly
+is tracked in #44.
 
 ### Threads
 

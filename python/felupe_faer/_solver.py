@@ -41,7 +41,9 @@ class FaerSolver:
     pfactor : int, optional
         METIS orders the vertices with a degree above ``0.1 * pfactor`` times the
         average degree last, e.g. the center points of multi-point constraints.
-        Default is 100. With 0, no vertices are ordered last.
+        Default is 0: no vertices are ordered last. METIS compresses the graph (the
+        degrees of freedom of a point) only if no vertices were ordered last, and the
+        dense vertices do not increase the fill-in of finite element models (#9).
     refine : int, optional
         The maximum number of steps of iterative refinement. Default is 10.
     tol : float or None, optional
@@ -164,7 +166,7 @@ class FaerSolver:
         symmetric=None,
         dtype=None,
         ordering="metis",
-        pfactor=100,
+        pfactor=0,
         refine=10,
         tol=None,
         threads="auto",
