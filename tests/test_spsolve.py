@@ -49,7 +49,7 @@ def test_spd(ordering, symmetric):
     solver = ff.FaerSolver(symmetric=symmetric, ordering=ordering)
     x = solver(A, b)
     np.testing.assert_allclose(x, scipy_spsolve(A, b), rtol=1e-10, atol=1e-10)
-    assert solver.info["kind"] == ("lu" if symmetric is False else "ldlt")
+    assert solver.info["kind"] == ("static_lu" if symmetric is False else "ldlt")
 
 
 def test_custom_ordering():
@@ -69,11 +69,11 @@ def test_fallback_lu():
     solver = ff.FaerSolver()
     x = solver(A, b)
     check(A, x, b)
-    assert solver.info["kind"] == "lu"
+    assert solver.info["kind"] == "static_lu"
 
-    # sticky: the next solve with the same pattern starts with LU
+    # sticky: the next solve with the same pattern starts with the static LU
     x = solver(A, 2 * b)
-    assert solver.info["kind"] == "lu"
+    assert solver.info["kind"] == "static_lu"
     check(A, x, 2 * b)
 
     # a symmetric-only solver warns
@@ -358,7 +358,7 @@ def test_threads_of_the_core():
     np.testing.assert_allclose(x1, x2, rtol=1e-12)
 
 
-@pytest.mark.parametrize("kind", ["llt", "ldlt", "lblt", "lu"])
+@pytest.mark.parametrize("kind", ["llt", "ldlt", "lblt", "lu", "static_lu"])
 def test_core(kind):
     A = laplace(10, dim=2)
     b = np.ones(A.shape[0])
@@ -398,3 +398,62 @@ def test_componentwise_error():
     Y = X.copy()
     Y[0] += 0.1
     assert componentwise_error(A, Y, B) == pytest.approx(0.2 / 10.2)
+
+
+def test_static_lu_in_single_precision():
+    "A non-symmetric matrix moves on from the LDLT in single precision (#38)."
+    A = nonsymmetric()
+    b = np.ones(A.shape[0])
+    solver = ff.FaerSolver(dtype=np.float32)
+    x = solver(A, b)
+    check(A, x, b, tol=1e-6)
+    assert solver.info["kind"] == "static_lu"
+    assert solver.info["dtype"] == "float32"
+    assert ff._solver.nonsymmetric(A, 1e-8)
+    assert not ff._solver.nonsymmetric(laplace(5), 1e-8)
+
+
+def test_static_lu_of_a_non_symmetric_pattern():
+    "The structure of A + A^T contains a pattern which is not symmetric (#38)."
+    rng = np.random.default_rng(5)
+    n = 300
+    A = (random_array((n, n), density=0.02, rng=rng) + 4.0 * eye_array(n)).tocsc()
+    assert (A != A.T).nnz > 0
+    b = rng.standard_normal(n)
+    solver = ff.FaerSolver(symmetric=False)
+    x = solver(A, b)
+    np.testing.assert_allclose(x, scipy_spsolve(A, b), rtol=1e-10, atol=1e-12)
+    assert solver.info["kind"] == "static_lu"
+
+
+@pytest.mark.parametrize("n", [2, 40, 150])
+def test_static_lu_pivots_inside_a_supernode(n):
+    """A dense matrix with a zero diagonal is one supernode: its rows are interchanged
+    inside the diagonal block (recursively for more than 32 columns), and no pivot is
+    perturbed (#38)."""
+    rng = np.random.default_rng(n)
+    D = rng.standard_normal((n, n))
+    np.fill_diagonal(D, 0.0)
+    A = csr_matrix(D)
+    b = rng.standard_normal(n)
+    solver = ff.FaerSolver(symmetric=False, scale=False)
+    x = solver(A, b)
+    np.testing.assert_allclose(x, np.linalg.solve(D, b), rtol=1e-8, atol=1e-10)
+    assert solver.info["kind"] == "static_lu"
+    assert solver.info["perturbed_pivots"] == 0
+
+
+def test_static_lu_of_a_saddle_point():
+    "A non-symmetric saddle point with a zero diagonal block (#38)."
+    K = nonsymmetric(400)
+    rng = np.random.default_rng(3)
+    B = random_array((30, K.shape[0]), density=0.05, rng=rng) + eye_array(30, K.shape[0])
+    C = random_array((30, K.shape[0]), density=0.05, rng=rng) + eye_array(30, K.shape[0])
+    A = bmat([[K, B.T], [C, None]]).tocsc()
+    b = np.ones(A.shape[0])
+    for symmetric in [None, False]:
+        solver = ff.FaerSolver(symmetric=symmetric)
+        x = solver(A, b)
+        np.testing.assert_allclose(x, scipy_spsolve(A, b), rtol=1e-8, atol=1e-10)
+        assert solver.info["kind"] == "static_lu"
+        assert not solver.info["singular"]

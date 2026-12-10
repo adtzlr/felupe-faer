@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- An `LU` decomposition with static pivoting for non-symmetric matrices, `kind="static_lu"` (#38), like PARDISO: the METIS ordering and the supernodal symbolic factorization of `A + Aᵀ` are shared by `L` and `Uᵀ`, the supernodes are factorized right-looking with dense kernels of faer, rows are interchanged only inside the diagonal block of a supernode, and pivots below the perturbation are perturbed as for the `LDLᵀ`. The `LU` of faer (partial pivoting, COLAMD) has the structure of `AᵀA` with about three times the values: a non-symmetric tangent of a NeoHooke cube with 29,084 unknowns is analyzed and factorized in 2.2 s instead of 5.8 s (PyPardiso: 1.4 s), one with 75,660 unknowns in 10.3 s instead of running out of memory (PyPardiso: 8.6 s). The zero diagonal of a non-condensed three-field variation u-p-J is handled by the pivoting inside the supernodes, without perturbed pivots.
+
+### Changed
+- The fallback for non-symmetric values (`symmetric=None`) is the static `LU`, then the `LU` of faer: `symmetric=None` tries `["ldlt", "static_lu", "lu"]`, `symmetric=False` `["static_lu", "lu"]` (#38). A matrix with non-symmetric values (`max|A − Aᵀ| > tol · max|A|`) moves on from the `LDLᵀ` to the static `LU` in single precision, instead of switching to double precision first.
+
 ## [0.2.1] - 2026-12-10
 
 ### Added

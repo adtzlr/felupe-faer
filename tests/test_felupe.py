@@ -90,7 +90,7 @@ def test_multi_point_constraint():
 
 
 def test_follower_pressure():
-    "The pressure on the deformed surface leads to a non-symmetric tangent -> LU."
+    "The pressure on the deformed surface leads to a non-symmetric tangent -> static LU."
 
     def model():
         mesh = fem.Cube(n=6)
@@ -105,7 +105,7 @@ def test_follower_pressure():
         return [solid, pressure], boundaries, lambda items, b: items[1], field
 
     solver = compare(model, [0.1, 0.2, 0.3], ff.FaerSolver())
-    assert solver.info["kind"] == "lu"
+    assert solver.info["kind"] == "static_lu"
 
 
 @pytest.mark.parametrize("dtype", [None, np.float32])
@@ -203,3 +203,10 @@ def test_three_field_variation_of_steel():
         assert not solver.info["singular"]
         # with the scaling the LDLT, without it LU
         assert solver.info["kind"] == ("ldlt" if scale else "lu")
+
+    # the static LU pivots the zero diagonal of the pressure inside the supernodes (#38)
+    solver = ff.FaerSolver(symmetric=False)
+    force = curve(solver)
+    np.testing.assert_allclose(force, reference, rtol=0.01, atol=0.01 * reference.max())
+    assert solver.info["kind"] == "static_lu"
+    assert solver.info["perturbed_pivots"] == 0
