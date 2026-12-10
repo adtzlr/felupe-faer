@@ -65,6 +65,15 @@ impl PySolver {
         Ok(Self { inner })
     }
 
+    /// A solver of the same analysis (ordering and symbolic factorization) in another
+    /// precision, without a new analysis. ``factorize(data)`` is required.
+    fn to_precision(&self, py: Python<'_>, single: bool) -> Self {
+        let inner = &self.inner;
+        Self {
+            inner: py.detach(|| inner.to_precision(single)),
+        }
+    }
+
     /// Numeric factorization of the values (float64, in the order of ``indices``).
     fn factorize(&mut self, py: Python<'_>, data: PyReadonlyArray1<'_, f64>) -> PyResult<()> {
         let data = data.as_slice()?;

@@ -221,6 +221,26 @@ impl<T: Scalar> StaticLu<T> {
         })
     }
 
+    /// The same structure in the precision `U`, without values (#42).
+    pub fn to_precision<U: Scalar>(&self) -> StaticLu<U> {
+        StaticLu {
+            n: self.n,
+            perm: self.perm.clone(),
+            begin: self.begin.clone(),
+            row_ptr: self.row_ptr.clone(),
+            rows: self.rows.clone(),
+            l_ptr: self.l_ptr.clone(),
+            u_ptr: self.u_ptr.clone(),
+            supernode: self.supernode.clone(),
+            dest: self.dest.clone(),
+            values: vec![U::from_f64(0.0); self.values.len()],
+            pivots: vec![0; self.pivots.len()],
+            perturbed: 0,
+            work: vec![U::from_f64(0.0); self.work.len()],
+            positions: Vec::new(),
+        }
+    }
+
     /// The fill-reducing ordering, `perm[new] = old`.
     pub fn perm(&self) -> &[usize] {
         &self.perm
