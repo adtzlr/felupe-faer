@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- `FaerSolver(scale=True)` (default): the matrix is scaled symmetrically, `D A D` with `Dᵢᵢ = 1 / √maxⱼ|aᵢⱼ|`, before it is factorized, and the solution is scaled back (#35). The pivots of the `LDLᵀ` decomposition are perturbed relative to the values of their own rows, not of the largest values of the matrix. A u-p-J cube of steel (hexahedrons, 17,534 unknowns) has no perturbed pivots, and the `LDLᵀ` solves it in 0.17 s instead of 2.3 s of `LU` (SuperLU: 1.3 s); a matrix in single precision of a u-p-J model of rubber is factorized in single precision instead of falling back to double precision. The backward errors and the residual of `info` are those of the scaled system.
+
+### Fixed
+- With perturbed pivots, the solution of the `LDLᵀ` decomposition is also checked by its componentwise backward error `max_i |b − A x|_i / (|A| |x| + |b|)_i` (#35). In a badly scaled saddle point problem, e.g. the three-field variation of steel, the refinement stagnated at a solution with a normwise backward error and a relative residual below the tolerances, which was wrong in the rows of the pressure and the volume ratio, and the Newton-Raphson method of FElupe converged with a loose tolerance to a wrong state (forces of 0.6 instead of 210). Above the square root of the tolerance (like the relative residual), the solution is handled like that of a suspected singular matrix: double precision first, then `LU`, which is used for the pattern from now on. `solver.info["componentwise_error"]` has its value (None without perturbed pivots).
+
 ## [0.2.0] - 2026-12-09
 
 ### Changed

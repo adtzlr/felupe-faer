@@ -2,6 +2,7 @@
 
 import numpy as np
 import pytest
+from scipy.sparse.linalg import spsolve
 
 import felupe_faer as ff
 
@@ -136,10 +137,12 @@ def test_supported_body_is_not_singular():
     assert not solver.info["singular"]
 
 
-def test_three_field_variation_in_single_precision():
-    """The static pivoting in single precision perturbs many pivots of the saddle point
-    problem, and the refinement does not converge: the solver switches to double
-    precision instead of considering the matrix as singular (#10)."""
+@pytest.mark.parametrize("scale", [True, False])
+def test_three_field_variation_in_single_precision(scale):
+    """Without the scaling, the static pivoting in single precision perturbs many
+    pivots of the saddle point problem, and the refinement does not converge: the
+    solver switches to double precision instead of considering the matrix as singular
+    (#10). With the scaling (#35), the factorization in single precision converges."""
     mesh = fem.Cube(n=6)
     region = fem.RegionHexahedron(mesh)
     field = fem.FieldsMixed(region, n=3)
@@ -149,11 +152,54 @@ def test_three_field_variation_in_single_precision():
     A = solid.assemble.matrix(field).tocsr()[dof1][:, dof1]
     b = np.random.default_rng(0).standard_normal(A.shape[0])
 
+    reference = spsolve(A.tocsc(), b)
+
     for dtype in [None, np.float32]:
-        solver = ff.FaerSolver(dtype=dtype)
+        solver = ff.FaerSolver(dtype=dtype, scale=scale)
         x = solver(A.astype(np.float32), b.astype(np.float32))
         assert not solver.info["singular"]
-        assert solver.info["kind"] == "ldlt" and solver.info["dtype"] == "float64"
+        assert solver.info["kind"] == "ldlt"
+        assert solver.info["dtype"] == ("float32" if scale else "float64")
         assert solver.info["perturbed_pivots"] > 0
-        r = A @ x.astype(float) - b
-        assert np.abs(r).max() < 1e-3 * np.abs(b).max()
+        # the solution, not only its residual (#35)
+        np.testing.assert_allclose(x, reference, rtol=0, atol=1e-4 * np.abs(reference).max())
+
+
+def test_three_field_variation_of_steel():
+    """A badly scaled saddle point problem (#35): with the scaling, the LDLT solves it.
+    Without it, the refinement of the LDLT with perturbed pivots stagnates at a wrong
+    solution with small normwise measures, which the componentwise backward error
+    detects, so LU solves it. Before, the Newton-Raphson method converged with a loose
+    tolerance to a wrong state."""
+
+    def curve(solver):
+        mesh = fem.Cube(n=3)
+        field = fem.FieldsMixed(fem.RegionHexahedron(mesh), n=3)
+        lmbda, mu = fem.constitution.lame_converter(E=210000.0, nu=0.3)
+        steel = fem.MaterialStrain(
+            fem.linear_elastic_plastic_isotropic_hardening,
+            statevars=(1, (3, 3)),
+            framework="small-strain",
+            λ=lmbda,
+            μ=mu,
+            σy=250.0,
+            K=1000.0,
+        )
+        solid = fem.SolidBody(fem.ThreeFieldVariation(steel), field)
+        boundaries = fem.dof.uniaxial(field, axis=0, move=0.0)
+        ramp = {boundaries["move"]: fem.math.linsteps([0, 0.005], num=5)}
+        step = fem.Step(items=[solid], ramp=ramp, boundaries=boundaries)
+        job = fem.CharacteristicCurve(steps=[step], boundary=boundaries["move"])
+        job.evaluate(solver=solver, tol=0.01, verbose=0)
+        return np.array(job.y)[:, 0]
+
+    reference = curve(fem.solve.SuperLUSolver())
+
+    for scale in [True, False]:
+        solver = ff.FaerSolver(scale=scale)
+        force = curve(solver)
+        # yields at about 210, without the fix 0.6 (within the tolerance of the job)
+        np.testing.assert_allclose(force, reference, rtol=0.01, atol=0.01 * reference.max())
+        assert not solver.info["singular"]
+        # with the scaling the LDLT, without it LU
+        assert solver.info["kind"] == ("ldlt" if scale else "lu")
