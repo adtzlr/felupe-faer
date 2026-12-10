@@ -383,3 +383,18 @@ def test_tiny():
         np.testing.assert_allclose(ff.spsolve(A, np.ones(n)), 0.5)
     A = csr_matrix(np.diag([1.0, 2.0, 3.0]))  # no off-diagonal entries (METIS)
     np.testing.assert_allclose(ff.FaerSolver()(A, np.ones(3)), [1.0, 0.5, 1 / 3])
+
+
+def test_componentwise_error():
+    "The componentwise backward error of a solution (#35)."
+    from felupe_faer._solver import componentwise_error
+
+    A = diags_array([-1.0, 2.0, -1.0], offsets=[-1, 0, 1], shape=(5, 5)).tocsc()
+    B = np.ones((5, 1))
+    X = np.array([[2.5, 4.0, 4.5, 4.0, 2.5]]).T
+    assert componentwise_error(A, X, B) == 0.0
+
+    # a wrong first value: |r_0| / (|A| |x| + |b|)_0 = 0.2 / (5.2 + 4 + 1)
+    Y = X.copy()
+    Y[0] += 0.1
+    assert componentwise_error(A, Y, B) == pytest.approx(0.2 / 10.2)

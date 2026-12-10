@@ -137,6 +137,17 @@ the solution of the perturbed matrix with the warning, `singular="raise"` raises
 `numpy.linalg.LinAlgError`. `solver.info` has the number of `perturbed_pivots`, the
 relative `residual` and whether the matrix was `singular`.
 
+The normwise measures are dominated by the largest values of the matrix. In a badly
+scaled saddle point problem, e.g. the three-field variation of steel, these are the
+values of the displacements (of the order of the Young's modulus), and the refinement
+may stagnate at a solution that satisfies these rows, but not the rows of the pressure
+and the volume ratio (#35): its backward error and its relative residual are small,
+but the solution is wrong. With perturbed pivots, the solver therefore also checks the
+componentwise backward error `max_i |b − A x|_i / (|A| |x| + |b|)_i` (Arioli, Demmel
+and Duff 1989) against the tolerance, `solver.info["componentwise_error"]`. Above it,
+the solution is handled like that of a suspected singular matrix: double precision
+first, then `LU`, which is used for the pattern from now on.
+
 ### Indefinite matrices
 
 Saddle point problems (constraints by Lagrange multipliers, the three-field variation

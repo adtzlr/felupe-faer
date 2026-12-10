@@ -109,8 +109,28 @@ class FaerSolver:
     i.e. the part of the right-hand side outside the range of the matrix (e.g. the
     unbalanced forces of a body without supports) remains.
 
+    The normwise measures are dominated by the largest values of the matrix, e.g. of
+    the displacements of a stiff material, so they hide the error in the rows of small
+    values, e.g. of the pressure and the volume ratio of a saddle point problem. With
+    perturbed pivots, the solution of the :math:`LDL^T` decomposition is accepted only
+    if also its componentwise backward error
+
+    ..  math::
+        :label: faer-componentwise-error
+
+        \omega = \max_i \frac{
+            | \boldsymbol{b} - \boldsymbol{A}\ \boldsymbol{x} |_i
+        }{
+            ( | \boldsymbol{A} |\ | \boldsymbol{x} | + | \boldsymbol{b} | )_i
+        }
+
+    is below the tolerance. Otherwise it is handled like a suspected singular matrix:
+    a factorization in single precision is repeated in double precision, and then the
+    :math:`LU` decomposition solves it and is used for the pattern from now on.
+
     The attribute ``info`` holds the timings, the backward error, the relative
-    residual and the number of perturbed pivots of the last call.
+    residual, the number of perturbed pivots and the componentwise backward error
+    (None without perturbed pivots) of the last call.
 
     Examples
     --------
@@ -382,6 +402,7 @@ class FaerSolver:
                 steps = max(steps, s)
 
             error = errors.max(initial=0.0)
+            perturbed = solver.perturbed_pivots
             self.info.update(
                 kind=kind,
                 dtype="float32" if single else "float64",
@@ -391,7 +412,13 @@ class FaerSolver:
                 backward_error=float(error),
                 refinement_steps=steps,
                 residual=float(residuals.max(initial=0.0)),
-                perturbed_pivots=solver.perturbed_pivots,
+                perturbed_pivots=perturbed,
+                # the rows of small values of a badly scaled matrix, e.g. of the
+                # pressure of a saddle point problem, are hidden in the normwise
+                # measures (#35)
+                componentwise_error=(
+                    componentwise_error(A, X, B) if perturbed > 0 and np.isfinite(error) else None
+                ),
             )
 
         except RuntimeError as exception:
@@ -402,11 +429,14 @@ class FaerSolver:
 
     def _suspected(self, tol, lu=False):
         """Whether the relative residual of the last attempt remains above the square
-        root of the tolerance, for the LDLT only with perturbed pivots."""
+        root of the tolerance, for the LDLT only with perturbed pivots, or, with
+        perturbed pivots, its componentwise backward error is above the tolerance
+        (#35)."""
 
         perturbed = self.info.get("perturbed_pivots", 0) > 0
         residual = self.info.get("residual", 0.0) > np.sqrt(tol)
-        return bool((perturbed or lu) and residual)
+        componentwise = (self.info.get("componentwise_error") or 0.0) > tol
+        return bool((perturbed and (residual or componentwise)) or (lu and residual))
 
     def _singular(self, x):
         "Return a solution of a singular matrix, see ``singular``."
@@ -467,6 +497,32 @@ class FaerSolver:
 
 
 _solvers = {}
+
+
+def componentwise_error(A, X, B):
+    r"""Return the componentwise backward error of the solutions ``X`` of a sparse
+    matrix ``A`` with the right-hand sides ``B`` (#35), see Eq.
+    :eq:`faer-componentwise-error`. A row whose denominator is at the round-off of
+    :math:`\| \boldsymbol{A}_i \|_\infty\ \| \boldsymbol{x} \|_\infty` takes it
+    in addition (Arioli, Demmel and Duff 1989)."""
+
+    A = A.astype(np.float64, copy=False)
+    absolute = abs(A)
+    rows = absolute.max(axis=1)
+    rows = rows.toarray().ravel() if issparse(rows) else np.ravel(rows)
+
+    R = np.abs(B - A @ X)
+    X = np.abs(X)
+    B = np.abs(B)
+    denominator = absolute @ X + B
+    scale = rows[:, None] * X.max(axis=0, initial=0.0)
+    roundoff = 1000 * A.shape[0] * np.finfo(np.float64).eps * (scale + B)
+    denominator = np.where(denominator > roundoff, denominator, denominator + scale)
+
+    with np.errstate(divide="ignore", invalid="ignore"):
+        errors = np.where(R > 0, R / denominator, 0.0)
+
+    return float(errors.max(initial=0.0))
 
 # the number of values of the factor L from which threads="auto" uses all threads, see
 # benchmarks/threads.py: the threads pay off only for the large supernodes of large models

@@ -4,6 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+- With perturbed pivots, the solution of the `LDLᵀ` decomposition is also checked by its componentwise backward error `max_i |b − A x|_i / (|A| |x| + |b|)_i` (#35). In a badly scaled saddle point problem, e.g. the three-field variation of steel, the refinement stagnated at a solution with a normwise backward error and a relative residual below the tolerances, which was wrong in the rows of the pressure and the volume ratio, and the Newton-Raphson method of FElupe converged with a loose tolerance to a wrong state (forces of 0.6 instead of 210). Above the tolerance, the solution is handled like that of a suspected singular matrix: double precision first, then `LU`, which is used for the pattern from now on. `solver.info["componentwise_error"]` has its value (None without perturbed pivots).
+
 ## [0.2.0] - 2026-12-09
 
 ### Changed
