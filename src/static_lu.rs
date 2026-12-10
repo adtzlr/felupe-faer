@@ -221,6 +221,11 @@ impl<T: Scalar> StaticLu<T> {
         })
     }
 
+    /// The fill-reducing ordering, `perm[new] = old`.
+    pub fn perm(&self) -> &[usize] {
+        &self.perm
+    }
+
     /// The number of stored values of `L` and `U` (with the zeros of the supernodes).
     pub fn len_val(&self) -> usize {
         self.values.len()

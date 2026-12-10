@@ -114,6 +114,19 @@ impl PySolver {
         self.inner.factor_nnz()
     }
 
+    /// The fill-reducing ordering ``perm[new] = old`` of the analysis, e.g. for the
+    /// analysis of another kind or precision of the same pattern (``perm=...``). None
+    /// for ``"lu"`` (COLAMD, computed in the numeric factorization).
+    #[getter]
+    fn perm<'py>(&self, py: Python<'py>) -> Option<Bound<'py, PyArray1<i64>>> {
+        self.inner.ordering().map(|p| {
+            p.into_iter()
+                .map(|i| i as i64)
+                .collect::<Vec<_>>()
+                .into_pyarray(py)
+        })
+    }
+
     /// The kind of the factorization.
     #[getter]
     fn kind(&self) -> &'static str {

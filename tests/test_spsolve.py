@@ -81,6 +81,51 @@ def test_fallback_lu():
         ff.FaerSolver(symmetric=True, refine=1)(A, b)
 
 
+@pytest.mark.parametrize("ordering", ["metis", "amd", "natural"])
+def test_ordering_of_the_core(ordering):
+    "The ordering of the analysis, shared by the LDLT and the static LU (#40)."
+    A = nonsymmetric(400)
+    args = A.indptr.astype(np.int64), A.indices.astype(np.int64), A.shape[0]
+    ldlt = Solver(*args, kind="ldlt", ordering=ordering)
+    static_lu = Solver(*args, kind="static_lu", ordering=ordering)
+    assert np.array_equal(np.sort(ldlt.perm), np.arange(A.shape[0]))
+    if ordering != "amd":
+        # METIS orders the graph of A + A^T for both
+        assert np.array_equal(ldlt.perm, static_lu.perm)
+    assert Solver(*args, kind="lu").perm is None
+
+    # a custom ordering is kept
+    custom = Solver(*args, kind="static_lu", perm=ldlt.perm)
+    assert np.array_equal(custom.perm, ldlt.perm)
+
+
+@pytest.mark.parametrize("dtype", [None, np.float32])
+def test_ordering_once_per_pattern(dtype, monkeypatch):
+    "Further kinds and precisions of a pattern take the first ordering (#40)."
+    calls = []
+
+    def solver(*args, **kwargs):
+        calls.append((kwargs["kind"], kwargs["single"], kwargs["ordering"]))
+        return Solver(*args, **kwargs)
+
+    monkeypatch.setattr(ff._solver, "Solver", solver)
+    A = nonsymmetric(400)
+    b = np.ones(A.shape[0])
+    s = ff.FaerSolver(dtype=dtype)
+    x = s(A, b)
+    check(A, x, b)
+    assert s.info["kind"] == "static_lu"
+    assert calls[0] == ("ldlt", dtype == np.float32, "metis")
+    assert len(calls) > 1 and all(ordering == "custom" for *_, ordering in calls[1:])
+
+    # a new pattern is ordered again
+    B = (A + 0.1 * eye_array(A.shape[0], k=25)).tocsc()
+    calls.clear()
+    check(B, s(B, b), b)
+    assert s.info["pattern"] in ["union", "new"]
+    assert calls[0][2] == "metis"
+
+
 def test_saddle_point():
     "Symmetric indefinite with a zero diagonal block (static pivoting + refinement)."
     K = laplace(10, dim=2)
