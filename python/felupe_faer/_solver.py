@@ -63,6 +63,14 @@ class FaerSolver:
         :func:`scipy.sparse.linalg.spsolve` for an exactly singular matrix;
         ``"warn"`` returns the solution of the perturbed matrix with the warning;
         ``"raise"`` raises a :class:`numpy.linalg.LinAlgError`.
+    scale : bool, optional
+        True (default): the matrix is scaled symmetrically,
+        :math:`\boldsymbol{D}\ \boldsymbol{A}\ \boldsymbol{D}` with
+        :math:`D_{ii} = 1 / \sqrt{\max_j |A_{ij}|}`, before it is factorized, and
+        the solution is scaled back. So the pivots are perturbed relative to the values
+        of their own rows, not of the largest values of the matrix, e.g. of a saddle
+        point problem of a stiff material (#35). The backward errors and the residual of
+        ``info`` are those of the scaled system.
 
     Notes
     -----
@@ -111,9 +119,10 @@ class FaerSolver:
 
     The normwise measures are dominated by the largest values of the matrix, e.g. of
     the displacements of a stiff material, so they hide the error in the rows of small
-    values, e.g. of the pressure and the volume ratio of a saddle point problem. With
-    perturbed pivots, the solution of the :math:`LDL^T` decomposition is accepted only
-    if also its componentwise backward error
+    values, e.g. of the pressure and the volume ratio of a saddle point problem. The
+    matrix is therefore scaled (see ``scale``), and with perturbed pivots, the
+    solution of the :math:`LDL^T` decomposition is accepted only if also its
+    componentwise backward error
 
     ..  math::
         :label: faer-componentwise-error
@@ -124,7 +133,8 @@ class FaerSolver:
             ( | \boldsymbol{A} |\ | \boldsymbol{x} | + | \boldsymbol{b} | )_i
         }
 
-    is below the tolerance. Otherwise it is handled like a suspected singular matrix:
+    is below the square root of the tolerance, like the relative residual. Otherwise it
+    is handled like a suspected singular matrix:
     a factorization in single precision is repeated in double precision, and then the
     :math:`LU` decomposition solves it and is used for the pattern from now on.
 
@@ -156,6 +166,7 @@ class FaerSolver:
         threads="auto",
         perturbation=None,
         singular="nan",
+        scale=True,
     ):
         if dtype is not None:
             dtype = np.dtype(dtype)
@@ -177,6 +188,7 @@ class FaerSolver:
         self.threads = threads
         self.perturbation = perturbation
         self.singular = singular
+        self.scale = scale
 
         self._pattern = None
         self._solvers = {}
@@ -189,7 +201,8 @@ class FaerSolver:
         dtype = None if self.dtype is None else self.dtype.name
         return (
             f"FaerSolver(symmetric={self.symmetric!r}, dtype={dtype}, "
-            f"ordering={ordering!r}, refine={self.refine!r}, tol={self.tol!r})"
+            f"ordering={ordering!r}, refine={self.refine!r}, tol={self.tol!r}, "
+            f"scale={self.scale!r})"
         )
 
     def _tolerance(self, A, b):
@@ -322,6 +335,19 @@ class FaerSolver:
         self.info["singular"] = False
         dtype = np.result_type(A.dtype, b.dtype, np.float32)
 
+        # the symmetric diagonal scaling D A D of the matrix and D b of the right-hand
+        # side, the solution is D y (#35)
+        scale = scaling(A) if self.scale else None
+        if scale is not None:
+            columns = np.repeat(np.arange(A.shape[1]), np.diff(A.indptr))
+            values = A.data.astype(np.float64) * scale[A.indices] * scale[columns]
+            A = type(A)((values, A.indices, A.indptr), shape=A.shape)
+
+        def solution(X):
+            if scale is not None:
+                X = X * scale[:, None]
+            return X.reshape(b.shape).astype(dtype, copy=False)
+
         data = A.data.astype(np.float64, copy=False)
 
         if positions is not None:
@@ -330,12 +356,14 @@ class FaerSolver:
             values[positions] = data
             data = values
         B = np.asfortranarray(b.reshape(len(b), -1), dtype=np.float64)
+        if scale is not None:
+            B = B * scale[:, None]
 
         while True:
             X, error = self._attempt(A, data, B, self._kinds[0], self._single, tol)
 
             if error <= tol:
-                x = X.reshape(b.shape).astype(dtype, copy=False)
+                x = solution(X)
 
                 if not self._suspected(tol):
                     return x
@@ -355,7 +383,7 @@ class FaerSolver:
 
                     if lu_error <= tol and not self._suspected(tol, lu=True):
                         self._kinds = ["lu"]
-                        return Y.reshape(b.shape).astype(dtype, copy=False)
+                        return solution(Y)
 
                     self.info = suspected
 
@@ -375,7 +403,7 @@ class FaerSolver:
                         f"tolerance {tol:.1e}.",
                         stacklevel=3,
                     )
-                    return X.reshape(b.shape).astype(dtype, copy=False)
+                    return solution(X)
 
                 warnings.warn("Matrix is exactly singular", MatrixRankWarning, stacklevel=3)
                 return np.full(b.shape, np.nan, dtype=dtype)
@@ -430,12 +458,11 @@ class FaerSolver:
     def _suspected(self, tol, lu=False):
         """Whether the relative residual of the last attempt remains above the square
         root of the tolerance, for the LDLT only with perturbed pivots, or, with
-        perturbed pivots, its componentwise backward error is above the tolerance
-        (#35)."""
+        perturbed pivots, its componentwise backward error (#35)."""
 
         perturbed = self.info.get("perturbed_pivots", 0) > 0
         residual = self.info.get("residual", 0.0) > np.sqrt(tol)
-        componentwise = (self.info.get("componentwise_error") or 0.0) > tol
+        componentwise = (self.info.get("componentwise_error") or 0.0) > np.sqrt(tol)
         return bool((perturbed and (residual or componentwise)) or (lu and residual))
 
     def _singular(self, x):
@@ -497,6 +524,17 @@ class FaerSolver:
 
 
 _solvers = {}
+
+
+def scaling(A):
+    """Return the diagonal ``D`` of the symmetric scaling ``D A D`` of a sparse matrix
+    in the CSC format: one over the square root of the largest absolute value of each
+    row, one for an empty row (#35)."""
+
+    rows = np.zeros(A.shape[0])
+    np.maximum.at(rows, A.indices, np.abs(A.data.astype(np.float64, copy=False)))
+    rows[~(rows > 0) | ~np.isfinite(rows)] = 1.0
+    return 1 / np.sqrt(rows)
 
 
 def componentwise_error(A, X, B):
