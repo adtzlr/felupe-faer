@@ -184,6 +184,19 @@ fn cholesky_requirements<T: Scalar>(
 }
 
 impl<T: Scalar> Factor<T> {
+    /// The fill-reducing ordering `perm[new] = old` of the symmetric kinds and of the
+    /// static LU, None for LU (COLAMD, computed in the numeric factorization).
+    fn ordering(&self) -> Option<Vec<usize>> {
+        if let Some(lu) = &self.static_lu {
+            return Some(lu.perm().to_vec());
+        }
+        let chol = self.chol.as_ref()?;
+        Some(match chol.perm() {
+            Some(p) => p.arrays().0.to_vec(),
+            None => (0..chol.nrows()).collect(),
+        })
+    }
+
     fn analyze(
         kind: Kind,
         pattern: SymbolicSparseColMatRef<'_, usize>,
@@ -568,6 +581,16 @@ impl Solver {
         match &mut self.inner {
             Inner::F64(f) => f.factorize(pattern, values, pert, par),
             Inner::F32(f) => f.factorize(pattern, values, pert, par),
+        }
+    }
+
+    /// The fill-reducing ordering `perm[new] = old` of the analysis, which can be
+    /// passed as `Ordering::Custom` to the analysis of another kind or precision of the
+    /// same pattern. None for LU (COLAMD, computed in the numeric factorization).
+    pub fn ordering(&self) -> Option<Vec<usize>> {
+        match &self.inner {
+            Inner::F64(f) => f.ordering(),
+            Inner::F32(f) => f.ordering(),
         }
     }
 

@@ -34,8 +34,10 @@ class FaerSolver:
     ordering : str or array_like, optional
         The fill-reducing ordering of the symmetric decompositions: ``"metis"``
         (default, nested dissection), ``"amd"`` (approximate minimum degree),
-        ``"natural"`` or a permutation of the rows (new -> old). The :math:`LU`
-        decomposition always uses COLAMD.
+        ``"natural"`` or a permutation of the rows (new -> old). It runs once per
+        sparsity pattern and is shared by the :math:`LDL^T` and the static :math:`LU`
+        decompositions in both precisions. The :math:`LU` decomposition of faer
+        (``"lu"``) always uses COLAMD.
     pfactor : int, optional
         METIS orders the vertices with a degree above ``0.1 * pfactor`` times the
         average degree last, e.g. the center points of multi-point constraints.
@@ -194,6 +196,7 @@ class FaerSolver:
 
         self._pattern = None
         self._solvers = {}
+        self._perm = None
         self._kinds = []
         self._single = False
         self.info = {}
@@ -260,6 +263,7 @@ class FaerSolver:
 
         self._pattern = {"shape": shape, "indptr": indptr, "indices": indices}
         self._solvers = {}
+        self._perm = None
         self._kinds = {
             None: ["ldlt", "static_lu", "lu"],
             True: ["ldlt"],
@@ -284,6 +288,13 @@ class FaerSolver:
                 if len(perm) != A.shape[0]:
                     raise ValueError("The ordering does not match the matrix.")
 
+            # the ordering runs once per pattern: further kinds and precisions take
+            # the ordering of the first analysis (METIS orders the graph of A + A^T for
+            # all of them); LU orders by COLAMD itself (#40)
+            elif kind != "lu" and self._perm is not None:
+                perm = self._perm
+                ordering = "custom"
+
             t0 = time.perf_counter()
             solver = Solver(
                 self._pattern["indptr"],
@@ -297,6 +308,9 @@ class FaerSolver:
                 threads={None: 0, "auto": 1}.get(self.threads, self.threads),
             )
             self.info["analyze"] += time.perf_counter() - t0
+
+            if self._perm is None:
+                self._perm = solver.perm
 
             if self.threads == "auto":
                 solver.threads = self._auto_threads(solver, A)

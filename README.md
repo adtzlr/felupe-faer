@@ -81,7 +81,10 @@ job.evaluate(solver=ff.FaerSolver())  # or solver=ff.spsolve
 
 The ordering and the symbolic factorization (the analysis) are kept as long as the
 sparsity pattern of the matrix does not change, i.e. over all Newton-Raphson iterations
-and substeps. For new values, only the numeric factorization runs again.
+and substeps. For new values, only the numeric factorization runs again. The ordering
+runs once per pattern: a fallback to another decomposition (the static `LU`) or to
+double precision takes the ordering of the first analysis, only its symbolic
+factorization runs again. The `LU` of faer orders by COLAMD itself.
 
 With contact, the pattern changes in almost every Newton-Raphson iteration, because the
 couplings of the active contact points come and go. A pattern which is a subset of the
@@ -181,7 +184,10 @@ factors):
 | 75 660 | 2.43 + 7.84 (120.9 M) | out of memory (> 7 GB) | 8.6 |
 
 The `LDLᵀ` of the symmetric part, with the same structure but without `U`, factorizes
-in 0.86 s and 4.41 s. The analysis runs once per sparsity pattern.
+in 0.86 s and 4.41 s. The analysis runs once per sparsity pattern. After a failed
+`LDLᵀ` (the default `symmetric=None`), the static `LU` takes its METIS ordering: the
+analysis of both takes 0.79 s instead of 1.23 s (29 084 unknowns) and 2.66 s instead of
+3.89 s (75 660 unknowns).
 
 ### Indefinite matrices
 
