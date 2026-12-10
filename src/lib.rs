@@ -3,6 +3,7 @@
 pub mod ordering;
 pub mod pattern;
 pub mod solver;
+pub mod static_lu;
 
 use numpy::{IntoPyArray, PyArray1, PyReadonlyArray1};
 use pyo3::exceptions::PyValueError;

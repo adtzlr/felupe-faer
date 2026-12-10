@@ -9,6 +9,7 @@
 //!    double precision and the normwise backward error.
 
 use crate::ordering;
+use crate::static_lu::StaticLu;
 use dyn_stack::{MemBuffer, MemStack, StackReq};
 use faer::linalg::cholesky::ldlt::factor::LdltRegularization;
 use faer::linalg::cholesky::llt::factor::LltRegularization;
@@ -35,6 +36,9 @@ pub enum Kind {
     Lblt,
     /// `L U` with partial pivoting (non-symmetric)
     Lu,
+    /// `L U` with static pivoting on the structure of `A + A^T`, rows interchanged only
+    /// inside the supernodes (non-symmetric, #38)
+    StaticLu,
 }
 
 impl Kind {
@@ -44,8 +48,9 @@ impl Kind {
             "ldlt" => Ok(Kind::Ldlt),
             "lblt" => Ok(Kind::Lblt),
             "lu" => Ok(Kind::Lu),
+            "static_lu" => Ok(Kind::StaticLu),
             _ => Err(format!(
-                "unknown factorization '{s}' (llt, ldlt, lblt or lu)"
+                "unknown factorization '{s}' (llt, ldlt, lblt, lu or static_lu)"
             )),
         }
     }
@@ -56,6 +61,7 @@ impl Kind {
             Kind::Ldlt => "ldlt",
             Kind::Lblt => "lblt",
             Kind::Lu => "lu",
+            Kind::StaticLu => "static_lu",
         }
     }
 }
@@ -105,6 +111,7 @@ struct Factor<T: Scalar> {
     chol: Option<SymbolicCholesky<usize>>,
     lu_symbolic: Option<SymbolicLu<usize>>,
     lu_numeric: NumericLu<usize, T>,
+    static_lu: Option<StaticLu<T>>,
     l_values: Vec<T>,
     subdiag: Vec<T>,
     perm_fwd: Vec<usize>,
@@ -184,7 +191,12 @@ impl<T: Scalar> Factor<T> {
         par: Par,
     ) -> Result<Self, String> {
         let n = pattern.nrows();
+        let mut static_lu = None;
         let (chol, lu_symbolic, factorize_req, solve_req) = match kind {
+            Kind::StaticLu => {
+                static_lu = Some(StaticLu::analyze(pattern, ordering)?);
+                (None, None, StackReq::EMPTY, StackReq::EMPTY)
+            }
             Kind::Lu => {
                 let symbolic = factorize_symbolic_lu(pattern, LuSymbolicParams::default())
                     .map_err(|e| format!("symbolic LU failed: {e:?}"))?;
@@ -232,6 +244,7 @@ impl<T: Scalar> Factor<T> {
             chol,
             lu_symbolic,
             lu_numeric: NumericLu::new(),
+            static_lu,
             l_values: vec![T::from_f64(0.0); len_val],
             subdiag: vec![T::from_f64(0.0); k],
             perm_fwd: vec![0; k],
@@ -254,6 +267,15 @@ impl<T: Scalar> Factor<T> {
     ) -> Result<(), String> {
         self.factorized = false;
         self.perturbed = 0;
+        if let Some(lu) = self.static_lu.as_mut() {
+            // static pivoting as for LDLT, relative to the largest value
+            let amax = values.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+            let delta = T::from_f64(perturbation * amax).to_f64();
+            lu.factorize(values, delta, par)?;
+            self.perturbed = lu.perturbed;
+            self.factorized = true;
+            return Ok(());
+        }
         self.values.clear();
         self.values.extend(values.iter().map(|&v| T::from_f64(v)));
         let a = SparseColMatRef::new(pattern, &self.values);
@@ -325,6 +347,7 @@ impl<T: Scalar> Factor<T> {
                         Default::default(),
                     );
             }
+            Kind::StaticLu => unreachable!("factorized above"),
             Kind::Lu => {
                 self.lu_symbolic
                     .as_ref()
@@ -342,7 +365,7 @@ impl<T: Scalar> Factor<T> {
         let (f, s) = match (&self.chol, &self.lu_symbolic) {
             (Some(chol), _) => cholesky_requirements::<T>(self.kind, chol, par),
             (None, Some(lu)) => lu_requirements::<T>(lu, par),
-            (None, None) => unreachable!("a factor has a symbolic factorization"),
+            (None, None) => (StackReq::EMPTY, StackReq::EMPTY),
         };
         self.factorize_req = f;
         self.solve_req = s;
@@ -353,6 +376,13 @@ impl<T: Scalar> Factor<T> {
         let n = x.len();
         for (r, &v) in self.rhs.iter_mut().zip(x.iter()) {
             *r = T::from_f64(v);
+        }
+        if let Some(lu) = self.static_lu.as_mut() {
+            lu.solve_in_place(&mut self.rhs);
+            for (v, r) in x.iter_mut().zip(self.rhs.iter()) {
+                *v = r.to_f64();
+            }
+            return Ok(());
         }
         let rhs = MatMut::from_column_major_slice_mut(&mut self.rhs[..], n, 1);
         let mut mem = buffer(self.solve_req)?;
@@ -369,6 +399,7 @@ impl<T: Scalar> Factor<T> {
                 PermRef::new_checked(&self.perm_fwd, &self.perm_inv, n),
             )
             .solve_in_place_with_conj(Conj::No, rhs, par, stack),
+            Kind::StaticLu => unreachable!("solved above"),
             Kind::Lu => LuRef::new_unchecked(self.lu_symbolic.as_ref().unwrap(), &self.lu_numeric)
                 .solve_in_place_with_conj(Conj::No, rhs, par, stack),
         }
@@ -487,8 +518,14 @@ impl Solver {
 
     pub fn factor_nnz(&self) -> usize {
         match &self.inner {
-            Inner::F64(f) => f.l_values.len(),
-            Inner::F32(f) => f.l_values.len(),
+            Inner::F64(f) => f
+                .static_lu
+                .as_ref()
+                .map_or(f.l_values.len(), |lu| lu.len_val()),
+            Inner::F32(f) => f
+                .static_lu
+                .as_ref()
+                .map_or(f.l_values.len(), |lu| lu.len_val()),
         }
     }
 

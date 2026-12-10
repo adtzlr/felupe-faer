@@ -72,7 +72,7 @@ job.evaluate(solver=ff.FaerSolver())  # or solver=ff.spsolve
 
 | Parameter | Default | |
 |---|---|---|
-| `symmetric` | `None` | Factorize by a symmetric `LDLᵀ` decomposition first. If the backward error is above the tolerance (non-symmetric values, e.g. of follower loads or frictional contact), fall back to `LU`. `True`: only `LDLᵀ`, `False`: only `LU`. |
+| `symmetric` | `None` | Factorize by a symmetric `LDLᵀ` decomposition first. If the backward error is above the tolerance (non-symmetric values, e.g. of follower loads or frictional contact), fall back to an `LU` decomposition with static pivoting on the structure of `A + Aᵀ` (see [Non-symmetric matrices](#non-symmetric-matrices)), then to the `LU` decomposition of faer with partial pivoting. `True`: only `LDLᵀ`, `False`: only the `LU` decompositions. |
 | `dtype` | `None` | The precision of the factorization follows the matrix (`float32` or `float64`). `dtype=numpy.float32` with a `float64` matrix gives a mixed-precision solve: the factorization is in single precision, about twice as fast with half the memory, and the solution is refined in double precision. If single precision does not reach the tolerance, the solver switches to double precision. |
 | `ordering` | `"metis"` | Nested dissection by METIS. Vertices of a very high degree, e.g. the center points of multi-point constraints, are ordered last (`pfactor=100`). Alternatives are `"amd"`, `"natural"` or a custom permutation. |
 | `refine`, `tol` | `10`, `None` | Iterative refinement in double precision until the normwise backward error is below the tolerance. By default, the tolerance is the square root of the machine epsilon of the lowest precision of `A` and `b`, as in FElupe's `SuperLUSolver`. |
@@ -105,9 +105,9 @@ factorization cannot interchange rows and columns across supernodes without
 invalidating the cached symbolic factorization. Instead, pivots smaller than
 `ε · max|aᵢⱼ|` are replaced by `±ε · max|aᵢⱼ|`, i.e. a nearby matrix is factorized.
 The iterative refinement with the original matrix recovers the solution, and the
-backward error shows whether this succeeded (otherwise, the solver falls back to
-`LU`). This also solves saddle-point problems with a zero diagonal block, e.g. of
-mixed-field formulations.
+backward error shows whether this succeeded (otherwise, the solver falls back to an
+`LU` decomposition). This also solves saddle-point problems with a zero diagonal block,
+e.g. of mixed-field formulations.
 
 A singular matrix, e.g. of a model without enough boundary conditions, would give a
 large solution of the nearby matrix, with a small backward error (because `‖A‖ ‖x‖` is
@@ -152,6 +152,37 @@ and Duff 1989), `solver.info["componentwise_error"]`: above the square root of t
 tolerance, the solution is handled like that of a suspected singular matrix, double
 precision first, then `LU`, which is used for the pattern from now on.
 
+### Non-symmetric matrices
+
+The `LU` decomposition of faer pivots by rows (partial pivoting) with a column ordering
+by COLAMD. Its symbolic structure is that of `AᵀA`, so the factors of a 3D model are
+about three times larger than those of the `LDLᵀ`: for a non-symmetric tangent of 75 660
+unknowns, it runs out of memory. Non-symmetric matrices of finite elements, e.g. of
+follower loads or frictional contact, still have a symmetric pattern. Hence, the default
+fallback for non-symmetric values is an `LU` decomposition with static pivoting
+(`kind="static_lu"`), like PARDISO: the METIS ordering and the supernodal symbolic
+factorization of `A + Aᵀ` are shared by `L` and `Uᵀ`, and the supernodes are factorized
+right-looking with dense kernels of faer. Rows are interchanged (partial pivoting) only
+inside the diagonal block of a supernode, so the structure stays fixed. This also
+handles the zero diagonal of a non-condensed three-field variation u-p-J, whose pivots
+are found inside the supernodes: a u-p-J cube of steel has no perturbed pivots. Pivots
+below `ε · max|aᵢⱼ|` are perturbed as for the `LDLᵀ`, and the iterative refinement
+recovers the solution. If its backward error remains above the tolerance, the solver
+falls back to the `LU` decomposition of faer. A matrix in single precision with
+non-symmetric values stays in single precision for the static `LU`.
+
+Non-symmetric tangents of a NeoHooke cube with 30 % non-symmetric values (METIS, two
+threads; times in seconds of the analysis + the numeric factorization, values of the
+factors):
+
+| n | static `LU` | `LU` of faer | PyPardiso (`mtype=11`, total) |
+|---|---|---|---|
+| 29 084 | 0.63 + 1.59 (31.6 M) | 5.8 | 1.43 |
+| 75 660 | 2.43 + 7.84 (120.9 M) | out of memory (> 7 GB) | 8.6 |
+
+The `LDLᵀ` of the symmetric part, with the same structure but without `U`, factorizes
+in 0.86 s and 4.41 s. The analysis runs once per sparsity pattern.
+
 ### Indefinite matrices
 
 Saddle point problems (constraints by Lagrange multipliers, the three-field variation
@@ -162,20 +193,26 @@ negative pivots of a buckled column are no problem. The `LBLᵀ` decomposition o
 (`kind="lblt"` of the core) pivots only inside the supernodes: it is 2 to 7 times
 slower than `LDLᵀ`, mostly slower than `LU`, and fails for the Lagrange multipliers of
 tie constraints, whose zero pivots can't be interchanged within their supernode. Hence,
-it is not used as a fallback; `LU` is faster and more robust. In single precision, the
-static pivoting perturbs many more pivots of the saddle points (343 instead of 135 for
-u-p-J), and the refinement fails: the solver switches to double precision.
+it is not used as a fallback; the static `LU` (with pivoting inside the supernodes,
+too, but perturbed pivots instead of a failure) and `LU` are faster and more robust. In
+single precision, the static pivoting perturbs many more pivots of the saddle points
+(343 instead of 135 for u-p-J), and the refinement fails: the solver switches to double
+precision.
 
 Numeric factorization in double precision (`benchmarks/indefinite.py`, METIS):
 
-| matrix | n | `LDLᵀ` | `LBLᵀ` | `LU` | perturbed pivots of `LDLᵀ` |
-|---|---|---|---|---|---|
-| saddle point, random constraints | 1 384 | 6 ms | 17 ms | 23 ms | 0 |
-| tie constraints, Lagrange multipliers | 1 533 | 9 ms | fails | 13 ms | 189 |
-| three-field variation, bulk 5000 | 1 854 | 6 ms | 39 ms | 26 ms | 135 |
-| three-field variation, bulk 5·10⁵, stretch 1.3 | 1 854 | 5 ms | 38 ms | 23 ms | 304 (9 refinement steps) |
-| column near buckling | 1 392 | 5 ms | 17 ms | 4 ms | 0 |
-| column beyond buckling | 6 372 | 38 ms | 86 ms | 36 ms | 0 |
+| matrix | n | `LDLᵀ` | `LBLᵀ` | `LU` | static `LU` | perturbed pivots of `LDLᵀ` / static `LU` |
+|---|---|---|---|---|---|---|
+| saddle point, random constraints | 1 384 | 10 ms | 21 ms | 36 ms | 13 ms | 0 / 0 |
+| tie constraints, Lagrange multipliers | 1 533 | 10 ms | fails | 21 ms | 20 ms | 189 / 189 |
+| three-field variation, bulk 5000 | 1 854 | 8 ms | 53 ms | 32 ms | 10 ms | 135 / 0 |
+| three-field variation, bulk 5·10⁵, stretch 1.3 | 1 854 | 8 ms | 47 ms | 42 ms | 12 ms | 304 / 162 (9 / 10 refinement steps) |
+| column near buckling | 1 392 | 7 ms | 26 ms | 6 ms | 10 ms | 0 / 0 |
+| column beyond buckling | 6 372 | 47 ms | 132 ms | 69 ms | 78 ms | 0 / 0 |
+
+The benchmark factorizes the matrices without scaling. The pivoting of the static `LU`
+inside the supernodes finds pivots of the pressure and the volume ratio of u-p-J which
+the `LDLᵀ` perturbs.
 
 ## Benchmarks
 

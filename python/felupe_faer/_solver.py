@@ -21,9 +21,11 @@ class FaerSolver:
         None (default): the matrix is factorized by a symmetric :math:`LDL^T`
         decomposition first (of the lower triangle). If the backward error of the
         solution is above the tolerance, e.g. for non-symmetric values of follower
-        loads or frictional contact, it falls back to the :math:`LU` decomposition.
-        True: only the :math:`LDL^T` decomposition. False: only the :math:`LU`
-        decomposition.
+        loads or frictional contact, it falls back to the :math:`LU` decomposition
+        with static pivoting (``"static_lu"``) on the structure of the :math:`LDL^T`,
+        and then to the :math:`LU` decomposition with partial pivoting of faer
+        (``"lu"``). True: only the :math:`LDL^T` decomposition. False: the
+        :math:`LU` decompositions.
     dtype : numpy.dtype or None, optional
         The precision of the factorization, ``numpy.float32`` or ``numpy.float64``.
         If None (default), the precision of the matrix is used. The solution is always
@@ -258,7 +260,11 @@ class FaerSolver:
 
         self._pattern = {"shape": shape, "indptr": indptr, "indices": indices}
         self._solvers = {}
-        self._kinds = {None: ["ldlt", "lu"], True: ["ldlt"], False: ["lu"]}[self.symmetric]
+        self._kinds = {
+            None: ["ldlt", "static_lu", "lu"],
+            True: ["ldlt"],
+            False: ["static_lu", "lu"],
+        }[self.symmetric]
         self._single = self._dtype == np.float32
         self.info["pattern"] = kind
 
@@ -304,9 +310,11 @@ class FaerSolver:
 
     def _auto_threads(self, solver, A):
         """The threads of ``threads="auto"`` for a solver: all (0) for a factor with at
-        least ``AUTO_THREADS`` values (twice as many in single precision), else one. LU has no size of its factor before
-        the numeric factorization: it takes the threads of a symmetric decomposition of
-        the pattern, else its factor is estimated by ten times the entries of A."""
+        least ``AUTO_THREADS`` values (twice as many in single precision), else one. The
+        LU with partial pivoting has no size of its factor before the numeric
+        factorization: it takes the threads of a decomposition with the symbolic
+        factorization of the pattern (LDLT or static LU), else its factor is estimated by
+        ten times the entries of A."""
 
         values = solver.factor_nnz
 
@@ -389,8 +397,11 @@ class FaerSolver:
 
                 return self._singular(x)
 
-            # the fallbacks (sticky for the pattern): double precision, then LU
-            if self._single:
+            # the fallbacks (sticky for the pattern): double precision, then LU. A
+            # non-symmetric matrix moves on from the LDLT in the same precision (#38)
+            if self._single and not (
+                self._kinds[0] == "ldlt" and len(self._kinds) > 1 and nonsymmetric(A, tol)
+            ):
                 self._single = False
 
             elif len(self._kinds) > 1:
@@ -470,10 +481,11 @@ class FaerSolver:
 
         perturbed = self.info.get("perturbed_pivots", 0)
         residual = self.info.get("residual", 0.0)
+        kind = {"static_lu": "static LU"}.get(self.info.get("kind"), "LDLT")
         self.info["singular"] = True
 
         message = (
-            f"Matrix is singular: {perturbed} pivot(s) of the LDLT decomposition were "
+            f"Matrix is singular: {perturbed} pivot(s) of the {kind} decomposition were "
             f"perturbed and the relative residual {residual:.1e} of the solution "
             "remains, e.g. of a model without enough boundary conditions."
         )
@@ -535,6 +547,26 @@ def scaling(A):
     np.maximum.at(rows, A.indices, np.abs(A.data.astype(np.float64, copy=False)))
     rows[~(rows > 0) | ~np.isfinite(rows)] = 1.0
     return 1 / np.sqrt(rows)
+
+
+def nonsymmetric(A, tol):
+    r"""Whether the values of a sparse matrix are non-symmetric, i.e.
+    :math:`\max |A - A^T| > tol \max |A|`.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> from scipy.sparse import csc_array
+    >>> from felupe_faer._solver import nonsymmetric
+    >>>
+    >>> nonsymmetric(csc_array(np.array([[2.0, 1.0], [1.0, 2.0]])), 1e-8)
+    False
+    >>> nonsymmetric(csc_array(np.array([[2.0, 1.0], [0.5, 2.0]])), 1e-8)
+    True
+    """
+
+    amax = abs(A).max() if A.nnz else 0.0
+    return bool(A.nnz and abs(A - A.T).max() > tol * amax)
 
 
 def componentwise_error(A, X, B):

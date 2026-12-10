@@ -1,6 +1,7 @@
 """Indefinite matrices of the finite element method (#10): the LDLT decomposition
 with static pivoting (the default of FaerSolver), the LBLT decomposition with
-Bunch-Kaufman pivoting inside the supernodes, and LU, in double and single precision:
+Bunch-Kaufman pivoting inside the supernodes, LU and the static LU (#38) with
+partial pivoting inside the supernodes, in double and single precision:
 the time of the numeric factorization, the backward error, the relative residual,
 the refinement steps and the perturbed pivots.
 
@@ -133,7 +134,7 @@ def main():
     print("|---|---|---|---|---|---|---|---|---|")
     for name, make, ordering in CASES:
         A = make()
-        for kind in ["ldlt", "lblt", "lu"]:
+        for kind in ["ldlt", "lblt", "lu", "static_lu"]:
             for single in [False, True]:
                 t, error, residual, steps, perturbed = run(A, kind, ordering, single)
                 print(
