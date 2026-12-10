@@ -126,6 +126,47 @@ def test_ordering_once_per_pattern(dtype, monkeypatch):
     assert calls[0][2] == "metis"
 
 
+@pytest.mark.parametrize("kind", ["llt", "ldlt", "lblt", "lu", "static_lu"])
+@pytest.mark.parametrize("single", [False, True])
+def test_to_precision(kind, single):
+    "The same analysis in the other precision, without a new analysis (#42)."
+    A = laplace(12, dim=2) if kind in ["llt", "ldlt", "lblt"] else nonsymmetric(400)
+    b = np.ones(A.shape[0])
+    args = A.indptr.astype(np.int64), A.indices.astype(np.int64), A.shape[0]
+    solver = Solver(*args, kind=kind, single=single, ordering="metis")
+    other = solver.to_precision(not single)
+    assert other.kind == kind and other.single != single and other.n == solver.n
+    assert other.factor_nnz == solver.factor_nnz
+    assert (other.perm is None and solver.perm is None) or np.array_equal(
+        other.perm, solver.perm
+    )
+    with pytest.raises(RuntimeError):
+        other.solve(b, 10, 1e-14)  # not factorized yet
+
+    for s in [solver, other]:
+        s.factorize(A.data)
+        x, error, _, _ = s.solve(b, 10, 1e-14)
+        check(A, x, b)
+
+
+def test_precision_fallback_shares_the_analysis(monkeypatch):
+    "The fallback to double precision takes the symbolic factorization (#42)."
+    calls = []
+
+    def solver(*args, **kwargs):
+        calls.append((kwargs["kind"], kwargs["single"]))
+        return Solver(*args, **kwargs)
+
+    monkeypatch.setattr(ff._solver, "Solver", solver)
+    A = csr_matrix(np.array([[1.0, 1.0], [1.0, 1.0]]))
+    s = ff.FaerSolver(dtype=np.float32, symmetric=True)
+    with pytest.warns(MatrixRankWarning):
+        s(A, np.array([1.0, 2.0]))
+    assert s.info["dtype"] == "float64" and s.info["kind"] == "ldlt"
+    assert calls == [("ldlt", True)]
+    assert set(s._solvers) == {("ldlt", True), ("ldlt", False)}
+
+
 def test_saddle_point():
     "Symmetric indefinite with a zero diagonal block (static pivoting + refinement)."
     K = laplace(10, dim=2)

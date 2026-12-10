@@ -83,8 +83,10 @@ The ordering and the symbolic factorization (the analysis) are kept as long as t
 sparsity pattern of the matrix does not change, i.e. over all Newton-Raphson iterations
 and substeps. For new values, only the numeric factorization runs again. The ordering
 runs once per pattern: a fallback to another decomposition (the static `LU`) or to
-double precision takes the ordering of the first analysis, only its symbolic
-factorization runs again. The `LU` of faer orders by COLAMD itself.
+double precision takes the ordering of the first analysis. The fallback to double
+precision also takes the symbolic factorization of the same decomposition in single
+precision, so no analysis runs again; the static `LU` runs its own symbolic
+factorization. The `LU` of faer orders by COLAMD itself.
 
 With contact, the pattern changes in almost every Newton-Raphson iteration, because the
 couplings of the active contact points come and go. A pattern which is a subset of the

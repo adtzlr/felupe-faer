@@ -296,17 +296,25 @@ class FaerSolver:
                 ordering = "custom"
 
             t0 = time.perf_counter()
-            solver = Solver(
-                self._pattern["indptr"],
-                self._pattern["indices"],
-                A.shape[0],
-                kind=kind,
-                single=single,
-                ordering=ordering,
-                perm=perm,
-                pfactor=self.pfactor,
-                threads={None: 0, "auto": 1}.get(self.threads, self.threads),
-            )
+            other = self._solvers.get((kind, not single))
+
+            if other is not None:
+                # the other precision of the kind: the same symbolic factorization (#42)
+                solver = other.to_precision(single)
+
+            else:
+                solver = Solver(
+                    self._pattern["indptr"],
+                    self._pattern["indices"],
+                    A.shape[0],
+                    kind=kind,
+                    single=single,
+                    ordering=ordering,
+                    perm=perm,
+                    pfactor=self.pfactor,
+                    threads={None: 0, "auto": 1}.get(self.threads, self.threads),
+                )
+
             self.info["analyze"] += time.perf_counter() - t0
 
             if self._perm is None:

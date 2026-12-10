@@ -24,6 +24,7 @@ use faer::sparse::linalg::lu::{
 use faer::sparse::{SparseColMatRef, SymbolicSparseColMatRef};
 use faer::traits::ComplexField;
 use faer::{Conj, MatMut, Par, Side};
+use std::sync::Arc;
 
 /// The type of the factorization.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,7 +109,8 @@ impl Scalar for f32 {
 /// The numeric factorization of one precision.
 struct Factor<T: Scalar> {
     kind: Kind,
-    chol: Option<SymbolicCholesky<usize>>,
+    /// the symbolic Cholesky of the symmetric kinds, shared by both precisions (#42)
+    chol: Option<Arc<SymbolicCholesky<usize>>>,
     lu_symbolic: Option<SymbolicLu<usize>>,
     lu_numeric: NumericLu<usize, T>,
     static_lu: Option<StaticLu<T>>,
@@ -247,12 +249,36 @@ impl<T: Scalar> Factor<T> {
                 )
                 .map_err(|e| format!("symbolic Cholesky failed: {e:?}"))?;
                 let (f, s) = cholesky_requirements::<T>(kind, &symbolic, par);
-                (Some(symbolic), None, f, s)
+                (Some(Arc::new(symbolic)), None, f, s)
             }
         };
+        Ok(Self::from_analysis(
+            kind,
+            n,
+            pattern.row_idx().len(),
+            chol,
+            lu_symbolic,
+            static_lu,
+            factorize_req,
+            solve_req,
+        ))
+    }
+
+    /// A factorization of an analysis, without values.
+    #[allow(clippy::too_many_arguments)]
+    fn from_analysis(
+        kind: Kind,
+        n: usize,
+        nnz: usize,
+        chol: Option<Arc<SymbolicCholesky<usize>>>,
+        lu_symbolic: Option<SymbolicLu<usize>>,
+        static_lu: Option<StaticLu<T>>,
+        factorize_req: StackReq,
+        solve_req: StackReq,
+    ) -> Self {
         let len_val = chol.as_ref().map(|c| c.len_val()).unwrap_or(0);
         let k = if kind == Kind::Lblt { n } else { 0 };
-        Ok(Self {
+        Self {
             kind,
             chol,
             lu_symbolic,
@@ -262,13 +288,34 @@ impl<T: Scalar> Factor<T> {
             subdiag: vec![T::from_f64(0.0); k],
             perm_fwd: vec![0; k],
             perm_inv: vec![0; k],
-            values: Vec::with_capacity(pattern.row_idx().len()),
+            values: Vec::with_capacity(nnz),
             perturbed: 0,
             rhs: vec![T::from_f64(0.0); n],
             factorize_req,
             solve_req,
             factorized: false,
-        })
+        }
+    }
+
+    /// The same analysis in the precision `U`, without a new symbolic factorization
+    /// (#42). The symbolic Cholesky is shared, the symbolic LU and the structure of
+    /// the static LU are copied.
+    fn to_precision<U: Scalar>(&self, par: Par) -> Factor<U> {
+        let (f, s) = match (&self.chol, &self.lu_symbolic) {
+            (Some(chol), _) => cholesky_requirements::<U>(self.kind, chol, par),
+            (None, Some(lu)) => lu_requirements::<U>(lu, par),
+            (None, None) => (StackReq::EMPTY, StackReq::EMPTY),
+        };
+        Factor::from_analysis(
+            self.kind,
+            self.rhs.len(),
+            self.values.capacity(),
+            self.chol.clone(),
+            self.lu_symbolic.clone(),
+            self.static_lu.as_ref().map(|lu| lu.to_precision::<U>()),
+            f,
+            s,
+        )
     }
 
     fn factorize(
@@ -497,6 +544,35 @@ impl Solver {
             threads,
             perturbation: eps.sqrt(),
         })
+    }
+
+    /// The same analysis (ordering and symbolic factorization) in another precision,
+    /// without a new analysis (#42). The values are not copied: `factorize()` is
+    /// required.
+    pub fn to_precision(&self, single_precision: bool) -> Self {
+        let inner = match (&self.inner, single_precision) {
+            (Inner::F64(f), false) => Inner::F64(f.to_precision::<f64>(self.par)),
+            (Inner::F64(f), true) => Inner::F32(f.to_precision::<f32>(self.par)),
+            (Inner::F32(f), false) => Inner::F64(f.to_precision::<f64>(self.par)),
+            (Inner::F32(f), true) => Inner::F32(f.to_precision::<f32>(self.par)),
+        };
+        let eps = if single_precision {
+            f32::EPSILON as f64
+        } else {
+            f64::EPSILON
+        };
+        Self {
+            n: self.n,
+            kind: self.kind,
+            col_ptr: self.col_ptr.clone(),
+            row_idx: self.row_idx.clone(),
+            a_values: Vec::new(),
+            a_norm_inf: 0.0,
+            inner,
+            par: self.par,
+            threads: self.threads,
+            perturbation: eps.sqrt(),
+        }
     }
 
     pub fn n(&self) -> usize {
