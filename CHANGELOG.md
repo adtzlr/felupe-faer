@@ -4,6 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- `factorize(A)` returns a `Factorization` for several right-hand sides, one after another (#14), like `scipy.sparse.linalg.factorized()`: `f.solve(b)` (or `f(b)`) refines the solution in double precision and warns if the backward error is above the tolerance, without a new factorization. The decomposition and its precision are chosen like by `FaerSolver`, by a probe: a solve of a random right-hand side with a fixed seed. A singular matrix raises a `LinAlgError` (`singular="warn"`: the factorization of the perturbed matrix with a `MatrixRankWarning`). `f.refactorize(A2)` factorizes new values of the same pattern or a subset, with the probe from the current decomposition on. The properties `kind`, `dtype`, `shape`, `nnz`, `factor_nnz`, `perturbed_pivots` and `info` describe the factorization. For a matrix of FElupe with 86,490 unknowns, 20 right-hand sides take 2.4 s instead of 59 s by 20 calls of `FaerSolver`. The behavior and the performance of `FaerSolver` and `spsolve` are unchanged.
+
 ### Changed
 - Less Python overhead per call (#13): a CSR matrix with a symmetric pattern, e.g. of FElupe, is no longer converted to CSC. Its arrays are those of the CSC format, and its values are reordered by a transposition map, computed once per pattern (`_core.transpose_map`). The reordering and the scaling `D A D` (#35) run in one pass in Rust (`_core.scaled_values`), with the same values as before. For a matrix of FElupe with 86,490 unknowns, the overhead of a call with the same pattern is 0.07 s instead of 0.14 s (factorization: 3.0 s); with 11,520 unknowns 0.009 s instead of 0.013 s (factorization: 0.09 s). A matrix with duplicates or unsorted indices is copied before it is summed, instead of being changed in place.
 

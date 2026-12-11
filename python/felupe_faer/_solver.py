@@ -413,6 +413,7 @@ class FaerSolver:
         data = A.data.astype(np.float64, copy=False)
         data, scale = scaled_values(indptr, indices, data, transposed, self.scale)
         A = csc_array((data, A.indices, A.indptr), shape=A.shape)
+        self._scale = scale  # the scaling of the last matrix, for Factorization (#14)
 
         def solution(X):
             if scale is not None:
@@ -676,8 +677,11 @@ def spsolve(A, b, **kwargs):
     -----
     The matrix is factorized by a symmetric :math:`LDL^T` decomposition with a nested
     dissection ordering by METIS. If the backward error is too large, it falls back to
-    the :math:`LU` decomposition. The precision of the factorization follows the matrix
-    (float32 or float64), the solution is refined in double precision.
+    the :math:`LU` decomposition with static pivoting on the structure of the
+    :math:`LDL^T`, and then to the :math:`LU` decomposition with partial pivoting. The
+    precision of the factorization follows the matrix (float32 or float64), the solution
+    is refined in double precision. For several right-hand sides, one after another, see
+    :func:`factorize`.
 
     The analysis of the sparsity pattern is cached by a module-level
     :class:`FaerSolver` for each set of keyword arguments, i.e. repeated calls with
