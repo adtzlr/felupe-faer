@@ -543,3 +543,106 @@ def test_static_lu_of_a_saddle_point():
         np.testing.assert_allclose(x, scipy_spsolve(A, b), rtol=1e-8, atol=1e-10)
         assert solver.info["kind"] == "static_lu"
         assert not solver.info["singular"]
+
+
+@pytest.mark.parametrize("symmetric", [None, True, False])
+def test_csr_without_conversion(symmetric, monkeypatch):
+    """A CSR matrix with a symmetric pattern is not converted to CSC: its arrays are
+    those of the CSC format, its values are reordered by the transposition map of the
+    pattern, computed once (#13). The non-symmetric values are solved, not those of the
+    transposed matrix."""
+    A = laplace(15) if symmetric else nonsymmetric(400)
+    b = np.arange(A.shape[0], dtype=float)
+    solver = ff.FaerSolver(symmetric=symmetric)
+    reference = ff.FaerSolver(symmetric=symmetric)(A.tocsc(), b)
+
+    calls = []
+    transpose_map = ff._solver.transpose_map
+    monkeypatch.setattr(
+        ff._solver, "transpose_map", lambda *args: calls.append(1) or transpose_map(*args)
+    )
+    monkeypatch.setattr(type(A.tocsr()), "tocsc", lambda *args, **kwargs: pytest.fail("tocsc"))
+
+    for pattern in ["new", "same"]:
+        x = solver(A.tocsr(), b)
+        assert solver.info["pattern"] == pattern
+        np.testing.assert_array_equal(x, reference)
+
+    assert len(calls) == 1
+
+
+def test_csr_of_a_non_symmetric_pattern():
+    "A CSR matrix with a non-symmetric pattern is converted to CSC (#13)."
+    rng = np.random.default_rng(4)
+    D = np.triu(rng.standard_normal((20, 20))) + 5 * np.eye(20)
+    A = csr_matrix(D)
+    b = np.ones(20)
+    solver = ff.FaerSolver()
+    for pattern in ["new", "same"]:
+        np.testing.assert_allclose(solver(A, b), np.linalg.solve(D, b), rtol=1e-10)
+        assert solver.info["pattern"] == pattern
+    assert solver._map is None
+
+
+def test_csr_subset_and_csc():
+    """The transposition map belongs to the matrix: a CSR subset of the analyzed pattern
+    and a CSC matrix of the same pattern are solved with their own values (#13)."""
+    A = nonsymmetric(400).tocsr()
+    b = np.ones(A.shape[0])
+    solver = ff.FaerSolver()
+    solver(A, b)
+
+    # a symmetric subset of the pattern: without some couplings of neighbors
+    C = A.tocoo()
+    keep = ~((abs(C.row - C.col) == 1) & (np.minimum(C.row, C.col) % 7 == 0))
+    subset = csr_matrix((C.data[keep], (C.row[keep], C.col[keep])), shape=A.shape)
+    assert subset.nnz < A.nnz
+    assert ff._core.transpose_map(
+        subset.indptr.astype(np.int64), subset.indices.astype(np.int64)
+    ) is not None
+
+    for matrix, pattern in [(subset, "subset"), (A.tocsc(), "same"), (A, "same")]:
+        x = solver(matrix, b)
+        assert solver.info["pattern"] == pattern
+        check(matrix, x, b)
+
+
+def test_non_canonical_input_is_not_changed():
+    "A matrix with duplicates and unsorted indices is copied before it is summed (#13)."
+    A = csr_matrix(
+        (np.array([1.0, 2.0, 1.0, 3.0]), np.array([1, 0, 0, 1]), np.array([0, 3, 4])),
+        shape=(2, 2),
+    )  # [[3, 1], [0, 3]] with the entry (0, 0) twice
+    indices, data = A.indices.copy(), A.data.copy()
+    x = ff.FaerSolver()(A, np.array([4.0, 3.0]))
+    np.testing.assert_allclose(x, [1.0, 1.0])
+    np.testing.assert_array_equal(A.indices, indices)
+    np.testing.assert_array_equal(A.data, data)
+
+
+def test_scaled_values():
+    """The scaling in Rust gives the values of the former scaling in NumPy bit for bit
+    (#13, #35)."""
+    from felupe_faer._core import scaled_values
+
+    A = nonsymmetric(400)
+    A.data[:5] = 0.0
+    indptr, indices = A.indptr.astype(np.int64), A.indices.astype(np.int64)
+
+    rows = np.zeros(A.shape[0])
+    np.maximum.at(rows, A.indices, np.abs(A.data))
+    rows[~(rows > 0) | ~np.isfinite(rows)] = 1.0
+    scale = 1 / np.sqrt(rows)
+    columns = np.repeat(np.arange(A.shape[1]), np.diff(A.indptr))
+    values = A.data * scale[A.indices] * scale[columns]
+
+    data, d = scaled_values(indptr, indices, A.data)
+    np.testing.assert_array_equal(d, scale)
+    np.testing.assert_array_equal(data, values)
+
+    data, d = scaled_values(indptr, indices, A.data, None, False)
+    assert d is None
+    np.testing.assert_array_equal(data, A.data)
+
+    with pytest.raises(ValueError):
+        scaled_values(indptr, indices, A.data[:-1])

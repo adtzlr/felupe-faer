@@ -2,10 +2,16 @@ import time
 import warnings
 
 import numpy as np
-from scipy.sparse import issparse
+from scipy.sparse import csc_array, issparse
 from scipy.sparse.linalg import MatrixRankWarning
 
-from ._core import Solver, pattern_positions, pattern_union
+from ._core import (
+    Solver,
+    pattern_positions,
+    pattern_union,
+    scaled_values,
+    transpose_map,
+)
 
 __all__ = ["FaerSolver", "spsolve"]
 
@@ -199,6 +205,7 @@ class FaerSolver:
         self._pattern = None
         self._solvers = {}
         self._perm = None
+        self._map = None
         self._kinds = []
         self._single = False
         self.info = {}
@@ -223,9 +230,20 @@ class FaerSolver:
 
         return float(np.sqrt(eps))
 
-    def _update_pattern(self, A):
-        """Update the analyzed sparsity pattern for a matrix and return the positions
-        of its values in the analyzed pattern (None for the same pattern).
+    def _same_pattern(self, shape, indptr, indices):
+        "Whether a pattern (CSC) is the analyzed pattern."
+
+        pattern = self._pattern
+        return (
+            pattern is not None
+            and pattern["shape"] == shape
+            and np.array_equal(pattern["indptr"], indptr)
+            and np.array_equal(pattern["indices"], indices)
+        )
+
+    def _update_pattern(self, shape, indptr, indices, same):
+        """Update the analyzed sparsity pattern for a matrix (CSC) and return the
+        positions of its values in the analyzed pattern (None for the same pattern).
 
         A pattern which is a subset of the analyzed pattern re-uses the analysis, its
         values are scattered into the analyzed pattern (zeros elsewhere). Otherwise, the
@@ -236,16 +254,12 @@ class FaerSolver:
         analyzed."""
 
         pattern = self._pattern
-        indptr = A.indptr.astype(np.int64, copy=False)
-        indices = A.indices.astype(np.int64, copy=False)
 
-        if pattern is not None and pattern["shape"] == A.shape:
-            if np.array_equal(pattern["indptr"], indptr) and np.array_equal(
-                pattern["indices"], indices
-            ):
-                self.info["pattern"] = "same"
-                return None
+        if same:
+            self.info["pattern"] = "same"
+            return None
 
+        if pattern is not None and pattern["shape"] == shape:
             analyzed = (pattern["indptr"], pattern["indices"])
             positions = pattern_positions(indptr, indices, *analyzed)
             if positions is not None:
@@ -254,10 +268,10 @@ class FaerSolver:
 
             union = pattern_union(*analyzed, indptr, indices)
             if len(union[1]) <= GROWTH * len(indices):
-                self._analyze(A.shape, *union, "union")
+                self._analyze(shape, *union, "union")
                 return pattern_positions(indptr, indices, *union)
 
-        self._analyze(A.shape, indptr.copy(), indices.copy(), "new")
+        self._analyze(shape, indptr.copy(), indices.copy(), "new")
         return None
 
     def _analyze(self, shape, indptr, indices, kind):
@@ -266,6 +280,7 @@ class FaerSolver:
         self._pattern = {"shape": shape, "indptr": indptr, "indices": indices}
         self._solvers = {}
         self._perm = None
+        self._map = None
         self._kinds = {
             None: ["ldlt", "static_lu", "lu"],
             True: ["ldlt"],
@@ -354,33 +369,55 @@ class FaerSolver:
     def _solve_sparse(self, A, b):
         "Solve a linear equation system with a sparse matrix."
 
-        A = A.tocsc()
-        A.sum_duplicates()  # canonical format (sorted indices, no duplicates)
-
         if A.shape[0] != A.shape[1]:
             raise ValueError("The matrix must be square.")
 
+        if A.format not in ("csr", "csc"):
+            A = A.tocsc()
+
+        if not A.has_canonical_format:  # sorted indices, no duplicates
+            A = A.copy()
+            A.sum_duplicates()
+
         self._dtype = A.dtype if self.dtype is None else self.dtype
         self.info["analyze"] = 0.0
-        positions = self._update_pattern(A)
         tol = self._tolerance(A, b)
         self.info["singular"] = False
         dtype = np.result_type(A.dtype, b.dtype, np.float32)
 
-        # the symmetric diagonal scaling D A D of the matrix and D b of the right-hand
-        # side, the solution is D y (#35)
-        scale = scaling(A) if self.scale else None
-        if scale is not None:
-            columns = np.repeat(np.arange(A.shape[1]), np.diff(A.indptr))
-            values = A.data.astype(np.float64) * scale[A.indices] * scale[columns]
-            A = type(A)((values, A.indices, A.indptr), shape=A.shape)
+        indptr = A.indptr.astype(np.int64, copy=False)
+        indices = A.indices.astype(np.int64, copy=False)
+        same = self._same_pattern(A.shape, indptr, indices)
+        transposed = None
+
+        if A.format == "csr":
+            # the arrays of a CSR matrix with a symmetric pattern are those of its CSC
+            # format, only the values are reordered by the map of the pattern (#13)
+            transposed = self._map if same and self._map is not None else None
+            if transposed is None:
+                transposed = transpose_map(indptr, indices)
+
+            if transposed is None:
+                A = A.tocsc()
+                indptr = A.indptr.astype(np.int64, copy=False)
+                indices = A.indices.astype(np.int64, copy=False)
+                same = self._same_pattern(A.shape, indptr, indices)
+
+        positions = self._update_pattern(A.shape, indptr, indices, same)
+
+        if transposed is not None and self.info["pattern"] in ("same", "new"):
+            self._map = transposed
+
+        # the values in the CSC format and the symmetric diagonal scaling D A D of the
+        # matrix and D b of the right-hand side, the solution is D y (#35)
+        data = A.data.astype(np.float64, copy=False)
+        data, scale = scaled_values(indptr, indices, data, transposed, self.scale)
+        A = csc_array((data, A.indices, A.indptr), shape=A.shape)
 
         def solution(X):
             if scale is not None:
                 X = X * scale[:, None]
             return X.reshape(b.shape).astype(dtype, copy=False)
-
-        data = A.data.astype(np.float64, copy=False)
 
         if positions is not None:
             # the values of a subset of the analyzed pattern, zeros elsewhere
@@ -560,17 +597,6 @@ class FaerSolver:
 
 
 _solvers = {}
-
-
-def scaling(A):
-    """Return the diagonal ``D`` of the symmetric scaling ``D A D`` of a sparse matrix
-    in the CSC format: one over the square root of the largest absolute value of each
-    row, one for an empty row (#35)."""
-
-    rows = np.zeros(A.shape[0])
-    np.maximum.at(rows, A.indices, np.abs(A.data.astype(np.float64, copy=False)))
-    rows[~(rows > 0) | ~np.isfinite(rows)] = 1.0
-    return 1 / np.sqrt(rows)
 
 
 def nonsymmetric(A, tol):
