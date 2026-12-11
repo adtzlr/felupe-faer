@@ -4,8 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-11
+
 ### Added
-- `FaerSolver.reset()` restores the decompositions and the precision of the first attempt for the analyzed pattern, i.e. it undoes the sticky fallbacks to double precision, the static `LU` and the `LU` of the previous calls. The analysis of the pattern is kept: the next call starts with the `LDLᵀ` again, without a new ordering or symbolic factorization. FElupe's `FElupeSolver` calls it at the beginning of each Newton-Raphson solve (adtzlr/felupe#1332). Before, a (nearly) singular matrix of a diverged attempt of a cutback moved the solver on to the `LU` for all remaining substeps of the job.
+- `FaerSolver.reset()` restores the decompositions and the precision of the first attempt for the analyzed pattern, i.e. it undoes the sticky fallbacks to double precision, the static `LU` and the `LU` of the previous calls. The analysis of the pattern is kept: the next call starts with the `LDLᵀ` again, without a new ordering or symbolic factorization. FElupe's `FElupeSolver` calls it at the beginning of each Newton-Raphson solve (#50, adtzlr/felupe#1332). Before, a (nearly) singular matrix of a diverged attempt of a cutback moved the solver on to the `LU` for all remaining substeps of the job.
 
 ## [0.4.0] - 2026-12-11
 
@@ -69,7 +71,8 @@ All notable changes to this project will be documented in this file.
 - The low-level class `felupe_faer._core.Solver` (PyO3) with the phases analysis, factorization and solve.
 - A Pyodide (WebAssembly) wheel, compiled with WebAssembly SIMD (`simd128`), and the flag `felupe_faer._core.simd128`.
 
-[Unreleased]: https://github.com/adtzlr/felupe-faer/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/adtzlr/felupe-faer/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/adtzlr/felupe-faer/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/adtzlr/felupe-faer/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/adtzlr/felupe-faer/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/adtzlr/felupe-faer/compare/v0.2.0...v0.2.1
