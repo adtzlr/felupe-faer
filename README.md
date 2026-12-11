@@ -56,6 +56,9 @@ x = ff.spsolve(A, b)                  # like scipy.sparse.linalg.spsolve(A, b)
 
 solver = ff.FaerSolver(ordering="metis", dtype=None, symmetric=None)
 x = solver(A, b)                      # a solver function, e.g. for FElupe
+
+f = ff.factorize(A)                   # like scipy.sparse.linalg.factorized(A)
+x = f.solve(b)                        # several right-hand sides, one after another
 ```
 
 In FElupe, pass the solver to a job (or `newtonraphson()`):
@@ -221,6 +224,35 @@ Numeric factorization in double precision (`benchmarks/indefinite.py`, METIS):
 The benchmark factorizes the matrices without scaling. The pivoting of the static `LU`
 inside the supernodes finds pivots of the pressure and the volume ratio of u-p-J which
 the `LDLᵀ` perturbs.
+
+### Several right-hand sides
+
+`FaerSolver` chooses the decomposition by the backward error of the solution of the
+actual right-hand side, so it factorizes the matrix for each call. If the right-hand
+sides come one after another, e.g. the steps of an explicit time integration or the
+load cases of a linear model, `factorize()` factorizes the matrix once:
+
+```python
+f = ff.factorize(A)                   # the decomposition is chosen by a probe
+f.kind, f.dtype, f.factor_nnz         # ("ldlt", dtype('float64'), ...)
+
+x = f.solve(b)                        # or f(b), b with the shape (n,) or (n, m)
+f.refactorize(A2)                     # new values of the same pattern (or a subset)
+```
+
+The decomposition and its precision are chosen like by `FaerSolver`, but by a probe: a
+solve of a random right-hand side (with a fixed seed). A random right-hand side is not
+in the range of a singular matrix, so `factorize()` raises a `LinAlgError` for a
+singular matrix; `singular="warn"` keeps the factorization of the perturbed matrix with
+a `MatrixRankWarning`, e.g. for right-hand sides in the range of the matrix (free
+boundaries without net forces). Then, `f.solve()` refines the solution and warns if its
+backward error is above the tolerance, but never factorizes again.
+`f.refactorize()` runs the probe again, from the current decomposition on; new entries
+outside of the analyzed pattern raise a `ValueError`.
+
+For a matrix of FElupe with 86,490 unknowns (`LDLᵀ`), the factorization with the probe
+takes 2.8 s (spsolve: 3.1 s), a solve 0.13 s; 20 right-hand sides take 2.4 s instead of
+59 s by 20 calls of `FaerSolver`.
 
 ## Benchmarks
 
