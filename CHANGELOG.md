@@ -4,6 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- `FaerSolver.reset()` restores the decompositions and the precision of the first attempt for the analyzed pattern, i.e. it undoes the sticky fallbacks to double precision, the static `LU` and the `LU` of the previous calls. The analysis of the pattern is kept: the next call starts with the `LDLᵀ` again, without a new ordering or symbolic factorization. FElupe's `FElupeSolver` calls it at the beginning of each Newton-Raphson solve (adtzlr/felupe#1332). Before, a (nearly) singular matrix of a diverged attempt of a cutback moved the solver on to the `LU` for all remaining substeps of the job.
+
 ## [0.4.0] - 2026-12-11
 
 ### Added

@@ -91,6 +91,13 @@ precision also takes the symbolic factorization of the same decomposition in sin
 precision, so no analysis runs again; the static `LU` runs its own symbolic
 factorization. The `LU` of faer orders by COLAMD itself.
 
+The fallbacks are sticky: the next calls with the same pattern start with the
+decomposition and the precision of the last successful solve. `solver.reset()` restores
+the `LDLᵀ` (and the precision of `dtype`) for the next call, without a new analysis,
+e.g. at the beginning of a load step after the (nearly) singular matrix of a diverged
+attempt of a cutback. FElupe's default solver `FElupeSolver` calls it at the beginning
+of each Newton-Raphson solve.
+
 With contact, the pattern changes in almost every Newton-Raphson iteration, because the
 couplings of the active contact points come and go. A pattern which is a subset of the
 analyzed one re-uses its analysis (its values are scattered into the analyzed pattern,
