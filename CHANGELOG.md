@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-11
+
 ### Added
 - `factorize(A)` returns a `Factorization` for several right-hand sides, one after another (#14), like `scipy.sparse.linalg.factorized()`: `f.solve(b)` (or `f(b)`) refines the solution in double precision and warns if the backward error is above the tolerance, without a new factorization. The decomposition and its precision are chosen like by `FaerSolver`, by a probe: a solve of a random right-hand side with a fixed seed. A singular matrix raises a `LinAlgError` (`singular="warn"`: the factorization of the perturbed matrix with a `MatrixRankWarning`). `f.refactorize(A2)` factorizes new values of the same pattern or a subset, with the probe from the current decomposition on. The properties `kind`, `dtype`, `shape`, `nnz`, `factor_nnz`, `perturbed_pivots` and `info` describe the factorization. For a matrix of FElupe with 86,490 unknowns, 20 right-hand sides take 2.4 s instead of 59 s by 20 calls of `FaerSolver`. The behavior and the performance of `FaerSolver` and `spsolve` are unchanged.
 
@@ -64,7 +66,8 @@ All notable changes to this project will be documented in this file.
 - The low-level class `felupe_faer._core.Solver` (PyO3) with the phases analysis, factorization and solve.
 - A Pyodide (WebAssembly) wheel, compiled with WebAssembly SIMD (`simd128`), and the flag `felupe_faer._core.simd128`.
 
-[Unreleased]: https://github.com/adtzlr/felupe-faer/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/adtzlr/felupe-faer/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/adtzlr/felupe-faer/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/adtzlr/felupe-faer/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/adtzlr/felupe-faer/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/adtzlr/felupe-faer/compare/v0.1.1...v0.2.0
