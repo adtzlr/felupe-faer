@@ -84,6 +84,32 @@ pub fn union(
     (indptr, indices)
 }
 
+/// The transposition map of a pattern with checked column pointers and sorted row
+/// indices: the values of the transposed matrix are `values[map[k]]` in the order of
+/// the pattern, or `None` if the pattern is not symmetric. Then the arrays of a CSR
+/// matrix are those of its CSC format, and only its values are reordered (#13).
+pub fn transpose(indptr: &[i64], indices: &[i64]) -> Option<Vec<i64>> {
+    let n = indptr.len().saturating_sub(1);
+    // the next position in every column of the transposed matrix
+    let mut next: Vec<usize> = indptr[..n].iter().map(|&p| p as usize).collect();
+    let mut map = vec![0; indices.len()];
+    for j in 0..n {
+        for k in column(indptr, j) {
+            // the entry (i, j) is the entry (j, i) of the transposed matrix; the columns
+            // j run in increasing order, so the rows of every column i are sorted
+            let i = usize::try_from(indices[k]).ok().filter(|&i| i < n)?;
+            let p = next[i];
+            if p >= indptr[i + 1] as usize || indices[p] != j as i64 {
+                return None;
+            }
+            map[p] = k as i64;
+            next[i] += 1;
+        }
+    }
+    // every entry has a place and no column overflows, so all columns are full
+    Some(map)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -120,6 +146,21 @@ mod tests {
             (indptr.as_slice(), indices.as_slice()),
             (&SUP_PTR[..], &SUP_IDX[..])
         );
+    }
+
+    #[test]
+    fn transposition_map() {
+        // the CSR arrays of [[1, 2, 0], [3, 4, 5], [0, 6, 7]] are the CSC arrays of its
+        // transposed matrix, the map reorders the values to the CSC format
+        let (indptr, indices) = ([0, 2, 5, 7], [0, 1, 0, 1, 2, 1, 2]);
+        let map = transpose(&indptr, &indices).unwrap();
+        let values = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0];
+        let csc: Vec<f64> = map.iter().map(|&k| values[k as usize]).collect();
+        assert_eq!(csc, vec![1.0, 3.0, 2.0, 4.0, 6.0, 5.0, 7.0]);
+        // not symmetric: the entry (1, 2) has no entry (2, 1)
+        assert_eq!(transpose(&SUP_PTR, &SUP_IDX), None);
+        // a row index out of range
+        assert_eq!(transpose(&[0, 1], &[1]), None);
     }
 
     #[test]

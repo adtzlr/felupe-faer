@@ -4,6 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+- Less Python overhead per call (#13): a CSR matrix with a symmetric pattern, e.g. of FElupe, is no longer converted to CSC. Its arrays are those of the CSC format, and its values are reordered by a transposition map, computed once per pattern (`_core.transpose_map`). The reordering and the scaling `D A D` (#35) run in one pass in Rust (`_core.scaled_values`), with the same values as before. For a matrix of FElupe with 86,490 unknowns, the overhead of a call with the same pattern is 0.07 s instead of 0.14 s (factorization: 3.0 s); with 11,520 unknowns 0.009 s instead of 0.013 s (factorization: 0.09 s). A matrix with duplicates or unsorted indices is copied before it is summed, instead of being changed in place.
+
 ## [0.3.0] - 2026-12-10
 
 ### Added

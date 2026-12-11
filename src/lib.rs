@@ -2,6 +2,7 @@
 
 pub mod ordering;
 pub mod pattern;
+pub mod scaling;
 pub mod solver;
 pub mod static_lu;
 
@@ -223,6 +224,46 @@ fn pattern_union<'py>(
     Ok((indptr.into_pyarray(py), indices.into_pyarray(py)))
 }
 
+/// The transposition map of a pattern (CSC, sorted row indices): the values of the
+/// transposed matrix are ``values[map]``, or None if the pattern is not symmetric. The
+/// arrays of a CSR matrix with a symmetric pattern are those of its CSC format (#13).
+#[pyfunction]
+fn transpose_map<'py>(
+    py: Python<'py>,
+    indptr: PyReadonlyArray1<'py, i64>,
+    indices: PyReadonlyArray1<'py, i64>,
+) -> PyResult<Option<Bound<'py, PyArray1<i64>>>> {
+    let (indptr, indices) = (indptr.as_slice()?, indices.as_slice()?);
+    pattern::check(indptr, indices.len()).map_err(PyValueError::new_err)?;
+    let map = py.detach(|| pattern::transpose(indptr, indices));
+    Ok(map.map(|m| m.into_pyarray(py)))
+}
+
+/// The values and the diagonal of the scaling as NumPy arrays.
+type PyScaled<'py> = (Bound<'py, PyArray1<f64>>, Option<Bound<'py, PyArray1<f64>>>);
+
+/// The values of a matrix in the CSC format, ``data[map]`` (or ``data`` without a
+/// map), scaled by ``D A D`` with ``D_ii = 1 / sqrt(max_j |A_ij|)`` if ``scale``.
+/// Returns the values and the diagonal ``D`` (None without scaling), see #35 and #13.
+#[pyfunction]
+#[pyo3(signature = (indptr, indices, data, map = None, scale = true))]
+fn scaled_values<'py>(
+    py: Python<'py>,
+    indptr: PyReadonlyArray1<'py, i64>,
+    indices: PyReadonlyArray1<'py, i64>,
+    data: PyReadonlyArray1<'py, f64>,
+    map: Option<PyReadonlyArray1<'py, i64>>,
+    scale: bool,
+) -> PyResult<PyScaled<'py>> {
+    let (indptr, indices, data) = (indptr.as_slice()?, indices.as_slice()?, data.as_slice()?);
+    let map = map.as_ref().map(|m| m.as_slice()).transpose()?;
+    pattern::check(indptr, indices.len()).map_err(PyValueError::new_err)?;
+    let (values, d) = py
+        .detach(|| scaling::values(indptr, indices, data, map, scale))
+        .map_err(PyValueError::new_err)?;
+    Ok((values.into_pyarray(py), d.map(|d| d.into_pyarray(py))))
+}
+
 #[cfg(target_family = "wasm")]
 fn simd128() -> bool {
     cfg!(target_feature = "simd128") && gemm_common::get_wasm_simd128()
@@ -238,6 +279,8 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PySolver>()?;
     m.add_function(wrap_pyfunction!(pattern_positions, m)?)?;
     m.add_function(wrap_pyfunction!(pattern_union, m)?)?;
+    m.add_function(wrap_pyfunction!(transpose_map, m)?)?;
+    m.add_function(wrap_pyfunction!(scaled_values, m)?)?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     // true if the extension was compiled for WebAssembly with SIMD (simd128) and the
     // dense kernels of gemm use it
