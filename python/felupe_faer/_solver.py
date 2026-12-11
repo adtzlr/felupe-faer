@@ -150,6 +150,13 @@ class FaerSolver:
     a factorization in single precision is repeated in double precision, and then the
     :math:`LU` decomposition solves it and is used for the pattern from now on.
 
+    The fallbacks to double precision and to the :math:`LU` decompositions are sticky:
+    they are kept for the pattern, i.e. the next calls start with the decomposition and
+    the precision of the last successful solve. :meth:`reset` restores the
+    decompositions and the precision of the first attempt, e.g. at the beginning of a
+    new load step of a Newton-Raphson method, after the (nearly) singular matrix of a
+    diverged attempt. The analysis of the pattern is kept.
+
     The attribute ``info`` holds the timings, the backward error, the relative
     residual, the number of perturbed pivots and the componentwise backward error
     (None without perturbed pivots) of the last call.
@@ -219,6 +226,52 @@ class FaerSolver:
             f"scale={self.scale!r})"
         )
 
+    def reset(self):
+        """Restore the decompositions and the precision of the first attempt for the
+        analyzed pattern, i.e. undo the sticky fallbacks to double precision and to the
+        :math:`LU` decompositions of the previous calls.
+
+        The analysis of the pattern (the ordering and the symbolic factorizations of
+        all decompositions and precisions which were used so far) is kept, i.e. no
+        analysis runs again. Call it at the beginning of a new load step of a
+        Newton-Raphson method, e.g. if a diverged attempt of a cutback had a (nearly)
+        singular matrix, which moved the solver on to the :math:`LU` decomposition. A
+        solver without an analysis is not changed.
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from scipy.sparse import csc_array
+        >>> import felupe_faer
+        >>>
+        >>> solver = felupe_faer.FaerSolver()
+        >>> A = csc_array(np.array([[1.0, 2.0], [-2.0, 1.0]]))  # non-symmetric
+        >>> x = solver(A, np.ones(2))
+        >>> solver.info["kind"]
+        'static_lu'
+        >>> B = csc_array(np.array([[2.0, 1.0], [1.0, 2.0]]))  # symmetric, same pattern
+        >>> x = solver(B, np.ones(2))
+        >>> solver.info["kind"]  # sticky
+        'static_lu'
+        >>> solver.reset()
+        >>> x = solver(B, np.ones(2))
+        >>> solver.info["kind"], solver.info["pattern"]
+        ('ldlt', 'same')
+        """
+
+        if self._pattern is not None:
+            self._kinds = self._initial_kinds()
+            self._single = self._dtype == np.float32
+
+    def _initial_kinds(self):
+        "Return the decompositions of the first attempt (in this order)."
+
+        return {
+            None: ["ldlt", "static_lu", "lu"],
+            True: ["ldlt"],
+            False: ["static_lu", "lu"],
+        }[self.symmetric]
+
     def _tolerance(self, A, b):
         "Return the tolerance of the backward error."
 
@@ -281,11 +334,7 @@ class FaerSolver:
         self._solvers = {}
         self._perm = None
         self._map = None
-        self._kinds = {
-            None: ["ldlt", "static_lu", "lu"],
-            True: ["ldlt"],
-            False: ["static_lu", "lu"],
-        }[self.symmetric]
+        self._kinds = self._initial_kinds()
         self._single = self._dtype == np.float32
         self.info["pattern"] = kind
 

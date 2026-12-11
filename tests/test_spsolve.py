@@ -81,6 +81,61 @@ def test_fallback_lu():
         ff.FaerSolver(symmetric=True, refine=1)(A, b)
 
 
+def test_reset(monkeypatch):
+    "reset() restores the LDLT after a fallback, without a new analysis."
+    calls = []
+
+    def solver(*args, **kwargs):
+        calls.append((kwargs["kind"], kwargs["single"]))
+        return Solver(*args, **kwargs)
+
+    monkeypatch.setattr(ff._solver, "Solver", solver)
+    A = nonsymmetric(196)
+    L = laplace(14)  # symmetric values of the same pattern
+    assert np.array_equal(A.indptr, L.indptr) and np.array_equal(A.indices, L.indices)
+    b = np.ones(A.shape[0])
+
+    s = ff.FaerSolver()
+    s.reset()  # a solver without an analysis is not changed
+    check(A, s(A, b), b)
+    assert s.info["kind"] == "static_lu" and s.info["pattern"] == "new"
+
+    # sticky: the symmetric values of the same pattern start with the static LU
+    check(L, s(L, b), b)
+    assert s.info["kind"] == "static_lu" and s.info["pattern"] == "same"
+
+    # reset: the LDLT again, with the analysis of the first call
+    analyzed = list(calls)
+    s.reset()
+    check(L, s(L, b), b)
+    assert s.info["kind"] == "ldlt" and s.info["pattern"] == "same"
+    assert s.info["analyze"] == 0.0 and calls == analyzed
+
+    # the non-symmetric values fall back to the static LU again, also without analysis
+    s.reset()
+    check(A, s(A, b), b)
+    assert s.info["kind"] == "static_lu" and calls == analyzed
+
+
+def test_reset_lu_and_precision():
+    "reset() restores the LDLT and the single precision after a confirmed LU."
+    A = csr_matrix(np.array([[1.0, 1.0], [1.0, 1.0 + 1e-10]]))  # ill-conditioned
+    B = csr_matrix(np.array([[2.0, 1.0], [1.0, 2.0]]))  # same pattern
+    b = np.array([1.0, 2.0])
+
+    s = ff.FaerSolver(dtype=np.float32)
+    s(A, b)
+    assert s.info["kind"] == "lu" and s.info["dtype"] == "float64"
+
+    check(B, s(B, b), b)
+    assert s.info["kind"] == "lu"
+
+    s.reset()
+    check(B, s(B, b), b, tol=1e-8)  # the tolerance of the solver
+    assert s.info["kind"] == "ldlt" and s.info["dtype"] == "float32"
+    assert s.info["pattern"] == "same"
+
+
 @pytest.mark.parametrize("ordering", ["metis", "amd", "natural"])
 def test_ordering_of_the_core(ordering):
     "The ordering of the analysis, shared by the LDLT and the static LU (#40)."
